@@ -385,11 +385,13 @@ contract IPB {
 
     function _buyListed(uint256 tokenId, uint120 maxPrice, uint256 deadline) internal withLock(tokenId, 5) {
         if (block.timestamp > deadline) revert TransactionExpired();
+        address seller = ownerOf(tokenId);
+        if (seller == msg.sender) revert Unauthorized();
+
         ParcelData storage p = parcels[tokenId];
         if (p.listPrice > maxPrice) revert PriceTooHigh();
         if (p.state != uint8(State.ACTIVE_LISTED)) revert NotListed();
         if (p.listExpiry != 0 && p.listExpiry < block.timestamp) revert ListingExpired();
-        address seller = ownerOf(tokenId);
         address buyer = msg.sender;
         uint256 price = uint256(p.listPrice);
 
@@ -414,6 +416,8 @@ contract IPB {
 
 function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 deadline) internal withLock(tokenId, 6) {
         if (block.timestamp > deadline) revert TransactionExpired();
+        if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+
         _clearIfExpiredListing(tokenId);
         if (amount == 0 || amount > MAX_PRICE_DAI) revert PriceTooHigh();
         if (expiry <= block.timestamp + 60) revert InvalidParam();
@@ -501,6 +505,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // ========= Rentals =========
     function _proposeRent(uint256 tokenId, uint128 dailyRate, uint64 daysCount, uint64 expiry, uint256 deadline) internal withLock(tokenId, 9) {
         if (block.timestamp > deadline) revert TransactionExpired();
+        if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+
         _clearIfExpiredListing(tokenId);
         if (daysCount == 0 || daysCount > maxRentDays) revert InvalidParam();
         if (expiry <= block.timestamp + 60) revert InvalidParam();
@@ -580,7 +586,16 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     function _endRental(uint256 tokenId) internal {
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_RENTED)) revert InvalidState();
-        if (p.rentalExpiry > block.timestamp) revert InvalidState();
+
+        bool isExpired = p.rentalExpiry <= block.timestamp;
+
+        if (isExpired) {
+            // If the rental HAS expired, anyone can call this to clean up the state.
+        } else {
+            // If the rental has NOT expired, ONLY the tenant can end it early.
+            if (msg.sender != p.tenant) revert Unauthorized();
+        }
+        
         p.state = uint8(State.ACTIVE_AVAILABLE);
         p.tenant = address(0);
         p.rentalExpiry = 0;
