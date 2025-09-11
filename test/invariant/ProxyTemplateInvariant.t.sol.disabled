@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {Test, console} from "forge-std/Test.sol";
+import {StdInvariant} from "forge-std/StdInvariant.sol";
+import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {MyProjectV1} from "../../contracts/implementation/MyProjectV1.sol";
+import {MyProjectV2} from "../../contracts/implementation/MyProjectV2.sol";
+import {NamespacedStorage} from "../../contracts/base/NamespacedStorage.sol";
+
+/**
+ * @title ProxyTemplateInvariantTest
+ * @dev Comprehensive invariant tests for proxy template security properties
+ * @notice Tests all critical invariants that must never be violated during upgrades
+ */
+contract ProxyTemplateInvariantTest is StdInvariant, Test {
+    // ============ TEST CONTRACTS ============
+
+    MyProjectV1 public implementationV1;
+    MyProjectV2 public implementationV2;
+    MyProjectV1 public proxy;
+    ProxyAdmin public proxyAdmin;
+    TimelockController public timelock;
+    TransparentUpgradeableProxy public transparentProxy;
+    ProxyTemplateHandler public handler;
+
+    // ============ TEST ADDRESSES ============
+
+    address public constant ADMIN = address(0x1);
+    address public constant PAUSE_GUARDIAN = address(0x2);
+    address public constant EMERGENCY_ADMIN = address(0x3);
+    address public constant UNAUTHORIZED = address(0x123);
+
+    // ============ TEST CONSTANTS ============
+
+    uint256 public constant INITIAL_SUPPLY = 1000e18;
+    uint256 public constant MAX_SUPPLY = 1_000_000e18;
+    uint256 public constant TIMELOCK_DELAY = 48 hours;
+
+    // ============ SETUP ============
+
+    function setUp() public {
+        // Deploy implementations
+        implementationV1 = new MyProjectV1();
+        implementationV2 = new MyProjectV2();
+
+        // Set up timelock
+        address[] memory proposers = new address[](1);
+        proposers[0] = ADMIN;
+        address[] memory executors = new address[](1);
+        executors[0] = address(0); // Anyone can execute
+
+        timelock = new TimelockController(TIMELOCK_DELAY, proposers, executors, ADMIN);
+
+        // Deploy ProxyAdmin
+        proxyAdmin = new ProxyAdmin(address(timelock));
+
+        // Prepare initialization data
+        bytes memory initData = abi.encodeWithSelector(
+            MyProjectV1.initialize.selector,
+            address(timelock),
+            PAUSE_GUARDIAN,
+            EMERGENCY_ADMIN,
+            INITIAL_SUPPLY
+        );
+
+        // Deploy proxy
+        transparentProxy = new TransparentUpgradeableProxy(
+            address(implementationV1),
+            address(proxyAdmin),
+            initData
+        );
+
+        // Cast proxy to implementation interface
+        proxy = MyProjectV1(address(transparentProxy));
+
+        // Record valid implementations
+        vm.prank(address(timelock));
+        proxy.recordValidImplementation(
+            address(implementationV1),
+            keccak256(abi.encodePacked("MyProjectV1.storage.layout"))
+        );
+
+        vm.prank(address(timelock));
+        proxy.recordValidImplementation(
+            address(implementationV2),
+            keccak256(abi.encodePacked("MyProjectV2.storage.layout"))
+        );
+
+        // Deploy handler for invariant testing
+        handler = new ProxyTemplateHandler(
+            proxy,
+            proxyAdmin,
+            timelock,
+            PAUSE_GUARDIAN,
+            EMERGENCY_ADMIN,
+            UNAUTHORIZED
+        );
+
+        // Handler will test role scenarios without being granted roles initially
+        // This allows testing of access control invariants
+
+        // Set handler as target for invariant testing
+        targetContract(address(handler));
+
+        // Label addresses
+        vm.label(address(implementationV1), "ImplementationV1");
+        vm.label(address(implementationV2), "ImplementationV2");
+        vm.label(address(proxy), "Proxy");
+        vm.label(address(proxyAdmin), "ProxyAdmin");
+        vm.label(address(timelock), "Timelock");
+        vm.label(address(handler), "Handler");
+    }
+
+    // ============ 1. STORAGE SAFETY INVARIANTS ============
+
+    /**
+     * @dev INVARIANT: ERC-7201 storage slots remain isolated
+     */
+    function invariant_storageSlotsNeverCollide() public {
+        // Calculate storage locations using ERC-7201 formula
+        bytes32 myProjectSlot = keccak256(abi.encode(uint256(keccak256("example.storage.MyProject")) - 1)) & ~bytes32(uint256(0xff));
+        bytes32 governanceSlot = keccak256(abi.encode(uint256(keccak256("example.storage.Governance")) - 1)) & ~bytes32(uint256(0xff));
+        bytes32 upgradesSlot = keccak256(abi.encode(uint256(keccak256("example.storage.Upgrades")) - 1)) & ~bytes32(uint256(0xff));
+
+        // Verify namespace storage locations are different
+        assert(myProjectSlot != governanceSlot);
+        assert(myProjectSlot != upgradesSlot);
+        assert(governanceSlot != upgradesSlot);
+
+        // Verify namespaces are properly initialized and isolated
+        bytes32 testNamespace = keccak256("test.namespace");
+        if (NamespacedStorage.isNamespaceInitialized(testNamespace)) {
+            // Should not be able to reinitialize
+            vm.expectRevert(NamespacedStorage.NamespaceAlreadyInitialized.selector);
+            NamespacedStorage.initializeNamespace(testNamespace);
+        }
+    }
+
+    /**
+     * @dev INVARIANT: Namespace initialization once
+     */
+    function invariant_namespaceInitializationOnce() public {
+        // Check that the VERSION_NAMESPACE is initialized (set during contract initialization)
+        bytes32 versionNamespace = keccak256("version.namespace");
+        bool isInitialized = NamespacedStorage.isNamespaceInitialized(versionNamespace);
+
+        // If it's initialized, verify that reinitializing fails
+        if (isInitialized) {
+            vm.expectRevert(NamespacedStorage.NamespaceAlreadyInitialized.selector);
+            NamespacedStorage.initializeNamespace(versionNamespace);
+        }
+    }
+
+    // ============ 2. ACCESS CONTROL INVARIANTS ============
+
+    /**
+     * @dev INVARIANT: Only UPGRADER_ROLE can authorize upgrades
+     */
+    function invariant_onlyAuthorizedRolesCanUpgrade() public {
+        // Verify that the timelock has UPGRADER_ROLE
+        assertTrue(proxy.hasRole(proxy.UPGRADER_ROLE(), address(timelock)));
+    }
+
+    /**
+     * @dev INVARIANT: Emergency mode restricts access
+     */
+    function invariant_emergencyModeRestrictsAccess() public {
+        if (proxy.isEmergencyActive()) {
+            // During emergency, non-emergency functions should be blocked
+            vm.prank(UNAUTHORIZED);
+            vm.expectRevert("Not in emergency");
+            proxy.pause();
+        }
+    }
+
+    // ============ 3. UPGRADE SAFETY INVARIANTS ============
+
+    /**
+     * @dev INVARIANT: Upgrade preserves storage layout
+     */
+    function invariant_upgradePreservesStorageLayout() public {
+        // Get current storage hash
+        bytes32 currentHash = NamespacedStorage.getUpgradeStorage().currentStorageHash;
+
+        // Verify valid implementations have correct storage layout
+        assert(NamespacedStorage.validateStorageLayout(address(implementationV1), currentHash));
+        assert(NamespacedStorage.validateStorageLayout(address(implementationV2), currentHash));
+    }
+
+    /**
+     * @dev INVARIANT: No selfdestruct in implementation
+     */
+    function invariant_noSelfdestructInImplementation() public {
+        address impl = proxy.getCurrentImplementation();
+
+        // Check bytecode doesn't contain selfdestruct opcode (0xff)
+        bytes memory code = impl.code;
+        for (uint i = 0; i < code.length; i++) {
+            // Check for selfdestruct opcode
+            assert(code[i] != 0xff);
+        }
+    }
+
+    // ============ 4. FUNCTION SELECTOR CLASHING PREVENTION ============
+
+    /**
+     * @dev INVARIANT: No function selector clash
+     */
+    function invariant_noFunctionSelectorClash() public {
+        bytes4[] memory proxySelectors = getProxyFunctionSelectors();
+        bytes4[] memory implSelectors = getImplementationFunctionSelectors();
+
+        for (uint i = 0; i < proxySelectors.length; i++) {
+            for (uint j = 0; j < implSelectors.length; j++) {
+                assert(proxySelectors[i] != implSelectors[j]);
+            }
+        }
+    }
+
+    // ============ 5. ANTI-BRICKING MECHANISMS ============
+
+    /**
+     * @dev INVARIANT: Emergency recovery always possible
+     */
+    function invariant_emergencyRecoveryAlwaysPossible() public {
+        // Verify emergency admin has EMERGENCY_ROLE
+        assertTrue(proxy.hasRole(proxy.EMERGENCY_ROLE(), EMERGENCY_ADMIN));
+    }
+
+    // ============ CORE PROXY FUNCTIONALITY INVARIANT ============
+
+    /**
+     * @dev INVARIANT: Proxy always functional
+     */
+    function invariant_proxyAlwaysFunctional() public {
+        // Core invariant: proxy should always be callable
+        uint256 version = proxy.getVersion();
+        assert(version >= 1);
+
+        // Should not be paused unless in emergency
+        if (!proxy.isEmergencyActive()) {
+            assert(!proxy.paused());
+        }
+    }
+
+    // ============ HELPER FUNCTIONS ============
+
+    /**
+     * @dev Get function selectors from proxy contract
+     */
+    function getProxyFunctionSelectors() internal view returns (bytes4[] memory selectors) {
+        selectors = new bytes4[](8);
+        selectors[0] = proxy.getVersion.selector;
+        selectors[1] = proxy.getCurrentImplementation.selector;
+        selectors[2] = proxy.getLastUpgradeTime.selector;
+        selectors[3] = proxy.isEmergencyActive.selector;
+        selectors[4] = proxy.pause.selector;
+        selectors[5] = proxy.unpause.selector;
+        selectors[6] = proxy.activateEmergency.selector;
+        selectors[7] = proxy.deactivateEmergency.selector;
+        return selectors;
+    }
+
+    /**
+     * @dev Get function selectors from implementation contract
+     */
+    function getImplementationFunctionSelectors() internal pure returns (bytes4[] memory selectors) {
+        selectors = new bytes4[](8);
+        selectors[0] = bytes4(keccak256("mint(address,uint256)"));
+        selectors[1] = bytes4(keccak256("burn(address,uint256)"));
+        selectors[2] = bytes4(keccak256("transfer(address,address,uint256)"));
+        selectors[3] = bytes4(keccak256("approve(address,uint256)"));
+        selectors[4] = bytes4(keccak256("totalSupply()"));
+        selectors[5] = bytes4(keccak256("balanceOf(address)"));
+        selectors[6] = bytes4(keccak256("allowance(address,address)"));
+        selectors[7] = bytes4(keccak256("getImplementationVersion()"));
+        return selectors;
+    }
+}
+
+/**
+ * @title ProxyTemplateHandler
+ * @dev Handler contract for comprehensive invariant testing
+ */
+contract ProxyTemplateHandler is Test {
+    MyProjectV1 public proxy;
+    ProxyAdmin public proxyAdmin;
+    TimelockController public timelock;
+    address public pauseGuardian;
+    address public emergencyAdmin;
+    address public unauthorized;
+
+    // State tracking
+    bool public authorizedUpgradeWorks;
+    bool public emergencyRecoveryWorks;
+    uint256 public deploymentTime;
+
+    constructor(
+        MyProjectV1 _proxy,
+        ProxyAdmin _proxyAdmin,
+        TimelockController _timelock,
+        address _pauseGuardian,
+        address _emergencyAdmin,
+        address _unauthorized
+    ) {
+        proxy = _proxy;
+        proxyAdmin = _proxyAdmin;
+        timelock = _timelock;
+        pauseGuardian = _pauseGuardian;
+        emergencyAdmin = _emergencyAdmin;
+        unauthorized = _unauthorized;
+
+        deploymentTime = block.timestamp;
+        authorizedUpgradeWorks = false; // Will be tested
+        emergencyRecoveryWorks = false; // Will be tested
+    }
+
+    // ============ CONTROLLED OPERATIONS FOR INVARIANT TESTING ============
+
+
+    /**
+     * @dev Test authorized upgrade functionality
+     */
+    function testAuthorizedUpgrade() external {
+        // This should work with proper authorization
+        try proxyAdmin.upgradeAndCall(
+            ITransparentUpgradeableProxy(address(proxy)),
+            address(proxy.getCurrentImplementation()),
+            ""
+        ) {
+            authorizedUpgradeWorks = true;
+        } catch {
+            authorizedUpgradeWorks = false;
+        }
+    }
+
+    /**
+     * @dev Test emergency recovery functionality
+     */
+    function testEmergencyRecovery() external {
+        // Test emergency activation
+        vm.prank(emergencyAdmin);
+        try proxy.activateEmergency(1 hours) {
+            if (proxy.isEmergencyActive()) {
+                // Test emergency deactivation
+                vm.prank(emergencyAdmin);
+                try proxy.deactivateEmergency() {
+                    if (!proxy.isEmergencyActive()) {
+                        emergencyRecoveryWorks = true;
+                    } else {
+                        emergencyRecoveryWorks = false;
+                    }
+                } catch {
+                    emergencyRecoveryWorks = false;
+                }
+            } else {
+                emergencyRecoveryWorks = false;
+            }
+        } catch {
+            emergencyRecoveryWorks = false;
+        }
+    }
+
+    // ============ GETTERS ============
+
+    function getAuthorizedUpgradeWorks() external view returns (bool) {
+        return authorizedUpgradeWorks;
+    }
+
+    function getEmergencyRecoveryWorks() external view returns (bool) {
+        return emergencyRecoveryWorks;
+    }
+
+    function getDeploymentTime() external view returns (uint256) {
+        return deploymentTime;
+    }
+}

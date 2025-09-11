@@ -1,0 +1,35 @@
+[profile.default]
+src = "contracts"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+
+solc_version = "0.8.30"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+ignore = ["**/Test.sol", "**/console.sol"]
+
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+    "forge-std/=lib/forge-std/src/",
+    "openzeppelin-foundry-upgrades/=lib/openzeppelin-foundry-upgrades/src/"
+]
+
+# Test configuration
+[profile.default.fuzz]
+runs = 256
+max_test_rejects = 65536
+
+[profile.invariant]
+invariant_runs = 256
+invariant_depth = 128
+invariant_call_override = false
+
+# For intensive testing
+[profile.deep]
+invariant_runs = 1024
+invariant_depth = 256
+fuzz_runs = 1024

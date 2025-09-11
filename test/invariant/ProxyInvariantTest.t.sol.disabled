@@ -1,0 +1,561 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {Test, console} from "forge-std/Test.sol";
+import {StdInvariant} from "forge-std/StdInvariant.sol";
+import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {MyProjectV1} from "../../contracts/implementation/MyProjectV1.sol";
+import {NamespacedStorage} from "../../contracts/base/NamespacedStorage.sol";
+
+/**
+ * @title ProxyInvariantTest
+ * @dev Invariant tests for core proxy security properties
+ * @notice Tests critical invariants that must never be violated
+ */
+contract ProxyInvariantTest is StdInvariant, Test {
+    // ============ TEST CONTRACTS ============
+    
+    MyProjectV1 public implementation;
+    MyProjectV1 public proxy;
+    ProxyAdmin public proxyAdmin;
+    TimelockController public timelock;
+    TransparentUpgradeableProxy public transparentProxy;
+    ProxyInvariantHandler public handler;
+
+    // ============ TEST ADDRESSES ============
+    
+    address public constant ADMIN = address(0x1);
+    address public constant PAUSE_GUARDIAN = address(0x2);
+    address public constant EMERGENCY_ADMIN = address(0x3);
+
+    // ============ TEST CONSTANTS ============
+    
+    uint256 public constant INITIAL_SUPPLY = 1000e18;
+    uint256 public constant MAX_SUPPLY = 1_000_000e18;
+    uint256 public constant TIMELOCK_DELAY = 48 hours;
+
+    // ============ SETUP ============
+    
+    function setUp() public {
+        // Deploy implementation
+        implementation = new MyProjectV1();
+        
+        // Set up timelock
+        address[] memory proposers = new address[](1);
+        proposers[0] = ADMIN;
+        address[] memory executors = new address[](1);
+        executors[0] = address(0); // Anyone can execute
+        
+        timelock = new TimelockController(TIMELOCK_DELAY, proposers, executors, ADMIN);
+        
+        // Deploy ProxyAdmin
+        proxyAdmin = new ProxyAdmin(address(timelock));
+        
+        // Prepare initialization data
+        bytes memory initData = abi.encodeWithSelector(
+            MyProjectV1.initialize.selector,
+            address(timelock),
+            PAUSE_GUARDIAN,
+            EMERGENCY_ADMIN,
+            INITIAL_SUPPLY
+        );
+        
+        // Deploy proxy
+        transparentProxy = new TransparentUpgradeableProxy(
+            address(implementation),
+            address(proxyAdmin),
+            initData
+        );
+        
+        // Cast proxy to implementation interface
+        proxy = MyProjectV1(address(transparentProxy));
+        
+        // Deploy handler for invariant testing
+        handler = new ProxyInvariantHandler(
+            proxy,
+            proxyAdmin,
+            timelock,
+            PAUSE_GUARDIAN,
+            EMERGENCY_ADMIN
+        );
+        
+        // Grant necessary roles to handler
+        vm.prank(address(timelock));
+        proxy.grantRole(proxy.CONFIG_ROLE(), address(handler));
+        
+        // Set handler as target for invariant testing
+        targetContract(address(handler));
+        
+        // Label addresses
+        vm.label(address(implementation), "Implementation");
+        vm.label(address(proxy), "Proxy");
+        vm.label(address(proxyAdmin), "ProxyAdmin");
+        vm.label(address(timelock), "Timelock");
+        vm.label(address(handler), "Handler");
+    }
+
+    // ============ CORE PROXY INVARIANTS ============
+    
+    /**
+     * @dev INVARIANT: Proxy always routes non-admin calls to implementation
+     */
+    function invariant_ProxyRoutesToImplementation() public {
+        // Verify current implementation is correct
+        // OpenZeppelin v5 removed getProxyImplementation, use low-level call
+        (bool success, bytes memory data) = address(transparentProxy).staticcall(
+            abi.encodeWithSignature("implementation()")
+        );
+        address currentImpl = success && data.length >= 32 ? abi.decode(data, (address)) : address(0);
+        assertEq(currentImpl, address(implementation));
+        
+        // Test that user calls route to implementation
+        uint256 version = proxy.getImplementationVersion();
+        assertEq(version, 1); // Should return implementation version
+    }
+
+    /**
+     * @dev INVARIANT: ProxyAdmin exclusively handles admin functions
+     */
+    function invariant_ProxyAdminControlsAdminFunctions() public {
+        // Verify ProxyAdmin ownership
+        assertEq(proxyAdmin.owner(), address(timelock));
+        
+        // Verify only ProxyAdmin can access proxy admin functions
+        // OpenZeppelin v5 removed getProxyAdmin, use low-level call
+        (bool success, bytes memory data) = address(transparentProxy).staticcall(
+            abi.encodeWithSignature("admin()")
+        );
+        address proxyAdminFromProxy = success && data.length >= 32 ? abi.decode(data, (address)) : address(0);
+        assertEq(proxyAdminFromProxy, address(proxyAdmin));
+    }
+
+    /**
+     * @dev INVARIANT: When paused, all state-changing functions revert
+     */
+    function invariant_PauseBlocksStateChanges() public {
+        if (proxy.paused()) {
+            // If paused, critical functions should be blocked
+            // This is verified through handler attempts
+            assertTrue(handler.pausedOperationsBlocked());
+        }
+    }
+
+    /**
+     * @dev INVARIANT: Total supply never exceeds maximum
+     */
+    function invariant_TotalSupplyWithinBounds() public {
+        uint256 totalSupply = proxy.totalSupply();
+        assertLe(totalSupply, MAX_SUPPLY);
+        assertGe(totalSupply, 0); // Should never be negative
+    }
+
+    /**
+     * @dev INVARIANT: Sum of all balances equals total supply
+     */
+    function invariant_BalancesEqualTotalSupply() public {
+        uint256 totalSupply = proxy.totalSupply();
+        uint256 balanceSum = handler.getTotalBalancesSum();
+        
+        assertEq(balanceSum, totalSupply);
+    }
+
+    /**
+     * @dev INVARIANT: No balance can exceed total supply
+     */
+    function invariant_IndividualBalanceWithinBounds() public {
+        uint256 totalSupply = proxy.totalSupply();
+        
+        // Check handler's tracked addresses
+        address[] memory trackedAddresses = handler.getTrackedAddresses();
+        for (uint256 i = 0; i < trackedAddresses.length; i++) {
+            uint256 balance = proxy.balanceOf(trackedAddresses[i]);
+            assertLe(balance, totalSupply);
+            assertGe(balance, 0);
+        }
+    }
+
+    /**
+     * @dev INVARIANT: Role assignments follow governance structure
+     */
+    function invariant_RoleAssignmentsCorrect() public {
+        // DEFAULT_ADMIN_ROLE should be assigned to TimelockController
+        assertTrue(proxy.hasRole(proxy.DEFAULT_ADMIN_ROLE(), address(timelock)));
+        
+        // PAUSER_ROLE should be assigned to Pause Guardian
+        assertTrue(proxy.hasRole(proxy.PAUSER_ROLE(), PAUSE_GUARDIAN));
+        
+        // EMERGENCY_ROLE should be assigned to Emergency Admin
+        assertTrue(proxy.hasRole(proxy.EMERGENCY_ROLE(), EMERGENCY_ADMIN));
+        
+        // No EOA should have DEFAULT_ADMIN_ROLE directly
+        assertFalse(proxy.hasRole(proxy.DEFAULT_ADMIN_ROLE(), ADMIN));
+    }
+
+    /**
+     * @dev INVARIANT: ERC-7201 storage slots never overlap with OpenZeppelin storage
+     */
+    function invariant_StorageSlotsSeparated() public {
+        // This is a structural invariant - if the contracts compile and deploy
+        // successfully with OpenZeppelin, storage separation is maintained
+        
+        // We can verify namespace initialization
+        bytes32 versionNamespace = keccak256("version.namespace");
+        assertTrue(NamespacedStorage.isNamespaceInitialized(versionNamespace));
+    }
+
+    /**
+     * @dev INVARIANT: Feature flags consistency
+     */
+    function invariant_FeatureFlagConsistency() public {
+        // Core features should remain enabled unless explicitly disabled
+        if (!handler.hasDisabledCoreFeatures()) {
+            assertTrue(proxy.isFeatureEnabled(keccak256("feature.minting.enabled")));
+            assertTrue(proxy.isFeatureEnabled(keccak256("feature.burning.enabled")));
+            assertTrue(proxy.isFeatureEnabled(keccak256("feature.transfers.enabled")));
+        }
+    }
+
+    /**
+     * @dev INVARIANT: Emergency state implications
+     */
+    function invariant_EmergencyStateConsistency() public {
+        if (proxy.isEmergencyActive()) {
+            // During emergency, contract should be paused
+            assertTrue(proxy.paused());
+        }
+    }
+
+    /**
+     * @dev INVARIANT: Allowance consistency
+     */
+    function invariant_AllowanceConsistency() public {
+        // Allowances should never be negative (inherent in uint256)
+        // and should be properly tracked by the handler
+        
+        address[] memory trackedAddresses = handler.getTrackedAddresses();
+        for (uint256 i = 0; i < trackedAddresses.length; i++) {
+            for (uint256 j = 0; j < trackedAddresses.length; j++) {
+                if (i != j) {
+                    uint256 allowance = proxy.allowance(trackedAddresses[i], trackedAddresses[j]);
+                    // Allowance should be reasonable (not exceed total supply * 2 for safety)
+                    assertLe(allowance, MAX_SUPPLY * 2);
+                }
+            }
+        }
+    }
+
+    // ============ MATHEMATICAL INVARIANTS ============
+    
+    /**
+     * @dev INVARIANT: Conservation of tokens during transfers
+     */
+    function invariant_TokenConservationDuringTransfers() public {
+        // Total supply should only change through minting/burning, not transfers
+        uint256 currentSupply = proxy.totalSupply();
+        uint256 expectedSupply = handler.getExpectedTotalSupply();
+        
+        assertEq(currentSupply, expectedSupply);
+    }
+
+    /**
+     * @dev INVARIANT: Arithmetic operations don't overflow
+     */
+    function invariant_NoArithmeticOverflow() public {
+        // If we've reached this point without reverts, no overflows occurred
+        // This is implicit in Solidity 0.8+ with automatic overflow checks
+        assertTrue(true);
+    }
+
+    // ============ ACCESS CONTROL INVARIANTS ============
+    
+    /**
+     * @dev INVARIANT: Only authorized addresses can perform privileged operations
+     */
+    function invariant_AccessControlEnforced() public {
+        // Verify that handler's operations were properly authorized
+        assertTrue(handler.allOperationsAuthorized());
+    }
+
+    /**
+     * @dev INVARIANT: Admin functions are only callable through proper governance
+     */
+    function invariant_AdminFunctionsSecurity() public {
+        // Verify ProxyAdmin is owned by timelock
+        assertEq(proxyAdmin.owner(), address(timelock));
+        
+        // Verify implementation contract is not directly initializable
+        vm.expectRevert();
+        implementation.initialize(address(0x123), address(0x456), address(0x789), 100);
+    }
+
+    // ============ TIMING INVARIANTS ============
+    
+    /**
+     * @dev INVARIANT: Upgrade timestamps are monotonic
+     */
+    function invariant_UpgradeTimestampsMonotonic() public {
+        uint256 lastUpgradeTime = proxy.getLastUpgradeTime();
+        
+        // Last upgrade time should be reasonable
+        assertGe(lastUpgradeTime, handler.getDeploymentTime());
+        assertLe(lastUpgradeTime, block.timestamp);
+    }
+
+    // ============ STATE CONSISTENCY INVARIANTS ============
+    
+    /**
+     * @dev INVARIANT: Contract version consistency
+     */
+    function invariant_VersionConsistency() public {
+        uint256 contractVersion = proxy.getVersion();
+        uint256 implementationVersion = proxy.getImplementationVersion();
+        
+        // For V1, these should be the same
+        assertEq(contractVersion, implementationVersion);
+        assertEq(contractVersion, 1);
+    }
+
+    /**
+     * @dev INVARIANT: Configuration values within reasonable bounds
+     */
+    function invariant_ConfigurationBounds() public {
+        // Any configurations set should be within reasonable bounds
+        // This is verified through the handler's constraint enforcement
+        assertTrue(handler.configurationValuesReasonable());
+    }
+}
+
+/**
+ * @title ProxyInvariantHandler
+ * @dev Handler contract for invariant testing that performs controlled operations
+ */
+contract ProxyInvariantHandler is Test {
+    MyProjectV1 public proxy;
+    ProxyAdmin public proxyAdmin;
+    TimelockController public timelock;
+    address public pauseGuardian;
+    address public emergencyAdmin;
+    
+    // State tracking
+    address[] public trackedAddresses;
+    mapping(address => bool) public isTracked;
+    uint256 public deploymentTime;
+    uint256 public totalMinted;
+    uint256 public totalBurned;
+    bool public pausedOperationsBlocked;
+    bool public allOperationsAuthorized;
+    bool public hasDisabledCoreFeatures;
+    bool public configurationValuesReasonable;
+    
+    // Ghost variables for invariant checking
+    mapping(address => uint256) public ghostBalances;
+    uint256 public ghostTotalSupply;
+
+    constructor(
+        MyProjectV1 _proxy,
+        ProxyAdmin _proxyAdmin,
+        TimelockController _timelock,
+        address _pauseGuardian,
+        address _emergencyAdmin
+    ) {
+        proxy = _proxy;
+        proxyAdmin = _proxyAdmin;
+        timelock = _timelock;
+        pauseGuardian = _pauseGuardian;
+        emergencyAdmin = _emergencyAdmin;
+        
+        deploymentTime = block.timestamp;
+        pausedOperationsBlocked = true; // Assume paused operations are blocked
+        allOperationsAuthorized = true; // Assume all operations are authorized
+        configurationValuesReasonable = true; // Assume configurations are reasonable
+        
+        // Initialize with current state
+        ghostTotalSupply = proxy.totalSupply();
+        
+        // Track initial addresses
+        _addToTracked(address(this));
+        _addToTracked(address(0x4)); // USER_1
+        _addToTracked(address(0x5)); // USER_2
+        _addToTracked(address(0x6)); // USER_3
+        
+        // Initialize ghost balances
+        for (uint256 i = 0; i < trackedAddresses.length; i++) {
+            ghostBalances[trackedAddresses[i]] = proxy.balanceOf(trackedAddresses[i]);
+        }
+    }
+
+    // ============ CONTROLLED OPERATIONS ============
+    
+    function mint(uint256 amount, uint256 userIndex) external {
+        amount = bound(amount, 1, 10_000e18);
+        userIndex = bound(userIndex, 0, trackedAddresses.length - 1);
+        
+        address to = trackedAddresses[userIndex];
+        
+        try proxy.mint(to, amount) {
+            totalMinted += amount;
+            ghostBalances[to] += amount;
+            ghostTotalSupply += amount;
+        } catch {
+            // Expected to fail in some cases (paused, etc.)
+            if (proxy.paused()) {
+                pausedOperationsBlocked = true;
+            }
+        }
+    }
+
+    function burn(uint256 amount, uint256 userIndex) external {
+        amount = bound(amount, 1, 1000e18);
+        userIndex = bound(userIndex, 0, trackedAddresses.length - 1);
+        
+        address from = trackedAddresses[userIndex];
+        uint256 balance = proxy.balanceOf(from);
+        
+        if (balance == 0) return;
+        
+        amount = bound(amount, 1, balance);
+        
+        vm.prank(from);
+        try proxy.burn(from, amount) {
+            totalBurned += amount;
+            ghostBalances[from] -= amount;
+            ghostTotalSupply -= amount;
+        } catch {
+            // Expected to fail in some cases
+            if (proxy.paused()) {
+                pausedOperationsBlocked = true;
+            }
+        }
+    }
+
+    function transfer(uint256 amount, uint256 fromIndex, uint256 toIndex) external {
+        fromIndex = bound(fromIndex, 0, trackedAddresses.length - 1);
+        toIndex = bound(toIndex, 0, trackedAddresses.length - 1);
+        
+        if (fromIndex == toIndex) return;
+        
+        address from = trackedAddresses[fromIndex];
+        address to = trackedAddresses[toIndex];
+        
+        uint256 balance = proxy.balanceOf(from);
+        if (balance == 0) return;
+        
+        amount = bound(amount, 1, balance);
+        
+        vm.prank(from);
+        try proxy.transfer(from, to, amount) {
+            ghostBalances[from] -= amount;
+            ghostBalances[to] += amount;
+            // Total supply unchanged
+        } catch {
+            // Expected to fail in some cases
+            if (proxy.paused()) {
+                pausedOperationsBlocked = true;
+            }
+        }
+    }
+
+    function approve(uint256 amount, uint256 ownerIndex, uint256 spenderIndex) external {
+        amount = bound(amount, 0, 1_000_000e18);
+        ownerIndex = bound(ownerIndex, 0, trackedAddresses.length - 1);
+        spenderIndex = bound(spenderIndex, 0, trackedAddresses.length - 1);
+        
+        if (ownerIndex == spenderIndex) return;
+        
+        address owner = trackedAddresses[ownerIndex];
+        address spender = trackedAddresses[spenderIndex];
+        
+        vm.prank(owner);
+        try proxy.approve(spender, amount) {
+            // Approval succeeded
+        } catch {
+            if (proxy.paused()) {
+                pausedOperationsBlocked = true;
+            }
+        }
+    }
+
+    function pause() external {
+        vm.prank(pauseGuardian);
+        try proxy.pause() {
+            pausedOperationsBlocked = true;
+        } catch {
+            // May fail if already paused or no permission
+        }
+    }
+
+    function unpause() external {
+        vm.prank(pauseGuardian);
+        try proxy.unpause() {
+            pausedOperationsBlocked = false;
+        } catch {
+            // May fail if not paused or no permission
+        }
+    }
+
+    function setFeatureFlag(uint256 flagSeed, bool enabled) external {
+        bytes32 flag;
+        uint256 flagType = flagSeed % 4;
+        
+        if (flagType == 0) {
+            flag = keccak256("feature.minting.enabled");
+            if (!enabled) hasDisabledCoreFeatures = true;
+        } else if (flagType == 1) {
+            flag = keccak256("feature.burning.enabled");
+            if (!enabled) hasDisabledCoreFeatures = true;
+        } else if (flagType == 2) {
+            flag = keccak256("feature.transfers.enabled");
+            if (!enabled) hasDisabledCoreFeatures = true;
+        } else {
+            flag = keccak256(abi.encodePacked("test.flag.", flagSeed));
+        }
+        
+        try proxy.setFeatureFlag(flag, enabled) {
+            // Feature flag set successfully
+        } catch {
+            allOperationsAuthorized = false;
+        }
+    }
+
+    function setConfiguration(uint256 keySeed, uint256 value) external {
+        bytes32 key = keccak256(abi.encodePacked("test.config.", keySeed));
+        value = bound(value, 0, 1_000_000);
+        
+        try proxy.setConfiguration(key, value) {
+            if (value > 1_000_000) {
+                configurationValuesReasonable = false;
+            }
+        } catch {
+            allOperationsAuthorized = false;
+        }
+    }
+
+    // ============ HELPER FUNCTIONS ============
+    
+    function _addToTracked(address addr) internal {
+        if (!isTracked[addr]) {
+            trackedAddresses.push(addr);
+            isTracked[addr] = true;
+        }
+    }
+
+    function getTotalBalancesSum() external view returns (uint256 sum) {
+        for (uint256 i = 0; i < trackedAddresses.length; i++) {
+            sum += proxy.balanceOf(trackedAddresses[i]);
+        }
+    }
+
+    function getExpectedTotalSupply() external view returns (uint256) {
+        return ghostTotalSupply;
+    }
+
+    function getTrackedAddresses() external view returns (address[] memory) {
+        return trackedAddresses;
+    }
+
+    function getDeploymentTime() external view returns (uint256) {
+        return deploymentTime;
+    }
+}

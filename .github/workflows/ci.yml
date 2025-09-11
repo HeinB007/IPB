@@ -1,0 +1,543 @@
+name: 🔒 Security-First CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  FOUNDRY_PROFILE: ci
+
+jobs:
+  # ============ FOUNDRY INSTALLATION & CACHING ============
+  setup:
+    name: 📋 Setup & Cache
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: nightly
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            node_modules/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Install dependencies
+        run: forge install
+
+      - name: Build contracts
+        run: forge build --sizes
+
+  # ============ CODE FORMATTING & LINTING ============
+  formatting:
+    name: 🎨 Code Formatting
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Check Solidity formatting
+        run: forge fmt --check
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install Prettier
+        run: npm install --global prettier prettier-plugin-solidity
+
+      - name: Check Prettier formatting
+        run: prettier --check "**/*.{json,md,yml,yaml}"
+
+  # ============ COMPREHENSIVE TESTING ============
+  testing:
+    name: 🧪 Comprehensive Tests
+    runs-on: ubuntu-latest
+    needs: setup
+    strategy:
+      matrix:
+        test-type: [unit, upgrade, invariant, fork]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Run ${{ matrix.test-type }} tests
+        run: |
+          if [ "${{ matrix.test-type }}" = "unit" ]; then
+            forge test --match-path "test/unit/**/*.t.sol" -vvv
+          elif [ "${{ matrix.test-type }}" = "upgrade" ]; then
+            forge test --match-path "test/upgrade/**/*.t.sol" -vvv
+          elif [ "${{ matrix.test-type }}" = "invariant" ]; then
+            forge test --match-path "test/invariant/**/*.t.sol" -vvv
+          elif [ "${{ matrix.test-type }}" = "fork" ]; then
+            # Fork tests require RPC URL - skip if not available
+            if [ -z "${{ secrets.MAINNET_RPC_URL }}" ]; then
+              echo "Skipping fork tests - no mainnet RPC URL configured"
+              exit 0
+            fi
+            forge test --match-path "test/fork/**/*.t.sol" --fork-url ${{ secrets.MAINNET_RPC_URL }} -vvv
+          fi
+        env:
+          MAINNET_RPC_URL: ${{ secrets.MAINNET_RPC_URL }}
+
+  # ============ TEST COVERAGE ANALYSIS ============
+  coverage:
+    name: 📊 Coverage Analysis
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Install lcov
+        run: sudo apt-get install -y lcov
+
+      - name: Run coverage analysis
+        run: |
+          forge coverage --report lcov --report summary
+          
+      - name: Generate coverage report
+        run: |
+          # Filter out dependencies and test files
+          lcov --remove lcov.info \
+            "test/*" \
+            "script/*" \
+            "lib/*" \
+            -o lcov.info
+          
+          # Generate HTML report
+          genhtml lcov.info --output-directory coverage-html
+          
+          # Extract coverage percentage
+          COVERAGE=$(lcov --summary lcov.info 2>&1 | grep "lines......" | awk '{print $2}' | sed 's/%//')
+          echo "COVERAGE_PERCENTAGE=$COVERAGE" >> $GITHUB_ENV
+          echo "Coverage: ${COVERAGE}%"
+
+      - name: Check minimum coverage threshold
+        run: |
+          THRESHOLD=95
+          if (( $(echo "$COVERAGE_PERCENTAGE < $THRESHOLD" | bc -l) )); then
+            echo "❌ Coverage $COVERAGE_PERCENTAGE% is below threshold $THRESHOLD%"
+            exit 1
+          else
+            echo "✅ Coverage $COVERAGE_PERCENTAGE% meets threshold $THRESHOLD%"
+          fi
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v3
+        with:
+          name: coverage-reports
+          path: |
+            lcov.info
+            coverage-html/
+
+  # ============ SLITHER STATIC ANALYSIS ============
+  slither:
+    name: 🔍 Slither Analysis
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Install Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install Slither
+        run: |
+          python -m pip install --upgrade pip
+          pip install slither-analyzer
+
+      - name: Build contracts for Slither
+        run: forge build
+
+      - name: Create Slither config if not exists
+        run: |
+          if [ ! -f slither.config.json ]; then
+            cat > slither.config.json << 'EOF'
+          {
+            "filter_paths": [
+              "lib/",
+              "test/",
+              "script/"
+            ],
+            "exclude_informational": false,
+            "exclude_optimization": false,
+            "exclude_low": false,
+            "exclude_medium": false,
+            "exclude_high": false,
+            "json": "slither-report.json",
+            "sarif": "slither-report.sarif"
+          }
+          EOF
+          fi
+
+      - name: Run Slither analysis
+        run: |
+          slither . \
+            --config-file slither.config.json \
+            --foundry-out-directory out \
+            --exclude-dependencies \
+            --exclude-optimization \
+            --json slither-report.json \
+            --sarif slither-report.sarif \
+            --print human-summary \
+            --fail-high \
+            --fail-medium
+        continue-on-error: true
+
+      - name: Parse Slither results
+        run: |
+          if [ -f slither-report.json ]; then
+            # Count findings by severity
+            HIGH_COUNT=$(jq '[.results.detectors[] | select(.impact == "High")] | length' slither-report.json)
+            MEDIUM_COUNT=$(jq '[.results.detectors[] | select(.impact == "Medium")] | length' slither-report.json)
+            LOW_COUNT=$(jq '[.results.detectors[] | select(.impact == "Low")] | length' slither-report.json)
+            INFO_COUNT=$(jq '[.results.detectors[] | select(.impact == "Informational")] | length' slither-report.json)
+            
+            echo "Slither Results:"
+            echo "- High: $HIGH_COUNT"
+            echo "- Medium: $MEDIUM_COUNT"
+            echo "- Low: $LOW_COUNT"
+            echo "- Informational: $INFO_COUNT"
+            
+            # Fail if high or medium findings exist
+            if [ "$HIGH_COUNT" -gt 0 ] || [ "$MEDIUM_COUNT" -gt 0 ]; then
+              echo "❌ Slither found High ($HIGH_COUNT) or Medium ($MEDIUM_COUNT) severity issues"
+              exit 1
+            else
+              echo "✅ No High or Medium severity issues found"
+            fi
+          else
+            echo "❌ Slither report not generated"
+            exit 1
+          fi
+
+      - name: Upload Slither reports
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: slither-reports
+          path: |
+            slither-report.json
+            slither-report.sarif
+
+      - name: Upload SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v2
+        if: always()
+        with:
+          sarif_file: slither-report.sarif
+
+  # ============ OPENZEPPELIN UPGRADES VALIDATION ============
+  upgrades-validation:
+    name: 🔄 Upgrades Validation
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install OpenZeppelin Upgrades
+        run: |
+          npm install -g @openzeppelin/upgrades-core
+          npm install -g @openzeppelin/hardhat-upgrades
+
+      - name: Validate upgrade safety
+        run: |
+          # Build contracts
+          forge build
+          
+          # Create upgrade validation script
+          cat > validate-upgrades.js << 'EOF'
+          const { validateUpgrade } = require('@openzeppelin/upgrades-core');
+          const fs = require('fs');
+          const path = require('path');
+          
+          async function main() {
+            const artifactsPath = 'out';
+            
+            // Read V1 and V2 artifacts
+            const v1Artifact = JSON.parse(fs.readFileSync(
+              path.join(artifactsPath, 'MyProjectV1.sol/MyProjectV1.json'), 'utf8'
+            ));
+            
+            const v2Artifact = JSON.parse(fs.readFileSync(
+              path.join(artifactsPath, 'MyProjectV2.sol/MyProjectV2.json'), 'utf8'
+            ));
+            
+            try {
+              // Validate V1 -> V2 upgrade
+              await validateUpgrade(v1Artifact, v2Artifact, {
+                kind: 'transparent',
+              });
+              console.log('✅ V1 -> V2 upgrade validation passed');
+            } catch (error) {
+              console.error('❌ Upgrade validation failed:', error.message);
+              process.exit(1);
+            }
+          }
+          
+          main().catch(console.error);
+          EOF
+          
+          node validate-upgrades.js
+
+  # ============ CONTRACT SIZE VALIDATION ============
+  contract-size:
+    name: 📏 Contract Size Check
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Build and check contract sizes
+        run: |
+          forge build --sizes
+          
+          # Check implementation contract sizes
+          MAX_SIZE=24576  # 24KB limit
+          
+          # Extract contract sizes and check limits
+          OVERSIZED_CONTRACTS=$(forge build --sizes 2>&1 | grep -E "(MyProjectV[0-9]+|BaseUpgradeable)" | awk -v max=$MAX_SIZE '$2 > max {print $1 " (" $2 " bytes)"}')
+          
+          if [ -n "$OVERSIZED_CONTRACTS" ]; then
+            echo "❌ Contracts exceeding size limit:"
+            echo "$OVERSIZED_CONTRACTS"
+            exit 1
+          else
+            echo "✅ All contracts within size limit"
+          fi
+
+  # ============ GAS SNAPSHOT COMPARISON ============
+  gas-comparison:
+    name: ⛽ Gas Usage Analysis
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            lib/
+            cache/
+            out/
+          key: ${{ runner.os }}-foundry-${{ hashFiles('foundry.toml', 'lib/**') }}
+
+      - name: Generate gas snapshot
+        run: |
+          forge snapshot --check
+          
+      - name: Compare gas usage
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # Get base branch gas snapshot
+            git checkout ${{ github.event.pull_request.base.sha }}
+            forge snapshot --check .gas-snapshot-base || true
+            
+            # Get current branch gas snapshot
+            git checkout ${{ github.sha }}
+            forge snapshot --check .gas-snapshot-current
+            
+            # Compare snapshots
+            if [ -f .gas-snapshot-base ]; then
+              echo "Gas usage comparison:"
+              diff .gas-snapshot-base .gas-snapshot-current || true
+            else
+              echo "Base snapshot not available for comparison"
+            fi
+          else
+            echo "Skipping gas comparison for non-PR builds"
+          fi
+
+      - name: Upload gas snapshots
+        uses: actions/upload-artifact@v3
+        with:
+          name: gas-snapshots
+          path: |
+            .gas-snapshot*
+
+  # ============ SECURITY AUDIT SUMMARY ============
+  security-summary:
+    name: 🛡️ Security Summary
+    runs-on: ubuntu-latest
+    needs: [formatting, testing, coverage, slither, upgrades-validation, contract-size]
+    if: always()
+    steps:
+      - name: Generate security summary
+        run: |
+          echo "# 🔒 Security-First CI Pipeline Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|---------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Code Formatting | ${{ needs.formatting.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Comprehensive Tests | ${{ needs.testing.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Coverage Analysis | ${{ needs.coverage.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Slither Analysis | ${{ needs.slither.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Upgrades Validation | ${{ needs.upgrades-validation.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Contract Size Check | ${{ needs.contract-size.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          # Overall status
+          ALL_PASSED=${{ needs.formatting.result == 'success' && needs.testing.result == 'success' && needs.coverage.result == 'success' && needs.slither.result == 'success' && needs.upgrades-validation.result == 'success' && needs.contract-size.result == 'success' }}
+          
+          if [ "$ALL_PASSED" = "true" ]; then
+            echo "## ✅ All Security Checks Passed" >> $GITHUB_STEP_SUMMARY
+            echo "The code meets all security and quality requirements." >> $GITHUB_STEP_SUMMARY
+          else
+            echo "## ❌ Security Checks Failed" >> $GITHUB_STEP_SUMMARY
+            echo "One or more security checks have failed. Please review the results and fix any issues before merging." >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+
+  # ============ DEPLOYMENT READINESS CHECK ============
+  deployment-readiness:
+    name: 🚀 Deployment Readiness
+    runs-on: ubuntu-latest
+    needs: [security-summary]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Deployment readiness check
+        run: |
+          echo "✅ All security checks passed - ready for deployment"
+          echo "Next steps:"
+          echo "1. Deploy to testnet using Deploy.s.sol"
+          echo "2. Rehearse upgrade procedures"
+          echo "3. Set up monitoring and alerts"
+          echo "4. Prepare for mainnet deployment"
+
+# ============ WORKFLOW PERMISSIONS ============
+permissions:
+  contents: read
+  security-events: write
+  checks: write
+  pull-requests: write
+
+# ============ CONCURRENCY CONTROL ============
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
