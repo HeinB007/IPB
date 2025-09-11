@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -69,7 +69,7 @@ contract StateTransitionInvariant is Test {
             // Get current state
             try ipb.getParcel(tokenId) returns (
                 address, uint32, uint32, uint32, uint32,
-                uint8 currentState, uint128, uint64, address, uint64,
+                uint8 currentState, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 // Check if transition is valid
@@ -182,7 +182,7 @@ contract StateTransitionInvariant is Test {
         
         try ipb.getParcel(tokenId) returns (
             address, uint32, uint32, uint32, uint32,
-            uint8 _currentState, uint128, uint64, address, uint64,
+            uint8 _currentState, address, uint64, uint64, uint120, uint64,
             string memory, string memory, string memory, string memory
         ) {
             exists = true;

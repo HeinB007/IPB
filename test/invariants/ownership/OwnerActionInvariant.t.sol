@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -46,11 +46,13 @@ contract OwnerActionInvariant is Test {
         // Bob tries to subdivide Alice's token - should revert
         vm.expectRevert();
         vm.prank(bob);
-        ipb.subdivide(tokenId);
+        bytes memory data = abi.encode(tokenId);
+        ipb.exec(1, data);
         
         // Bob tries to list Alice's token - should revert  
         vm.expectRevert();
         vm.prank(bob);
-        ipb.list(tokenId, 1000e18, uint64(block.timestamp + 1 days));
+        bytes memory data2 = abi.encode(tokenId, uint120(1000e18), uint64(block.timestamp + 1 days), block.timestamp + 1 hours);
+        ipb.exec(3, data2);
     }
 }

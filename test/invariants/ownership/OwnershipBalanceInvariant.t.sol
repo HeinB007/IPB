@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -43,24 +43,24 @@ contract OwnershipBalanceInvariant is Test {
         address[] memory users = handler.getTrackedUsers();
         
         // Calculate actual balances by counting owned tokens
-        mapping(address => uint256) actualBalances;
         uint256 nextTokenId = ipb.nextTokenId();
-        
-        for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
-            try ipb.ownerOf(tokenId) returns (address owner) {
-                if (owner != address(0)) {
-                    actualBalances[owner]++;
-                }
-            } catch {
-                // Token is burned or doesn't exist - skip
-            }
-        }
         
         // Check that balanceOf matches actual counts for all tracked users
         for (uint256 i = 0; i < users.length; i++) {
             address user = users[i];
             uint256 reportedBalance = ipb.balanceOf(user);
-            uint256 actualBalance = actualBalances[user];
+            uint256 actualBalance = 0;
+            
+            // Count tokens owned by this user
+            for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
+                try ipb.ownerOf(tokenId) returns (address owner) {
+                    if (owner == user) {
+                        actualBalance++;
+                    }
+                } catch {
+                    // Token is burned or doesn't exist - skip
+                }
+            }
             
             assertEq(
                 reportedBalance,
@@ -77,7 +77,7 @@ contract OwnershipBalanceInvariant is Test {
         // This helps catch if tokens are owned by addresses not in our tracking
         uint256 totalTrackedBalance = 0;
         for (uint256 i = 0; i < users.length; i++) {
-            totalTrackedBalance += actualBalances[users[i]];
+            totalTrackedBalance += ipb.balanceOf(users[i]);
         }
         
         // Count total existing tokens
@@ -281,12 +281,6 @@ contract OwnershipBalanceInvariant is Test {
         uint256 nextTokenId = ipb.nextTokenId();
         address[] memory trackedUsers = handler.getTrackedUsers();
         
-        // Create mapping of tracked users for quick lookup
-        mapping(address => bool) isTracked;
-        for (uint256 i = 0; i < trackedUsers.length; i++) {
-            isTracked[trackedUsers[i]] = true;
-        }
-        
         // Find untracked ownerships
         address[] memory tempOwners = new address[](nextTokenId);
         uint256[] memory tempTokenIds = new uint256[](nextTokenId);
@@ -294,7 +288,7 @@ contract OwnershipBalanceInvariant is Test {
         
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.ownerOf(tokenId) returns (address owner) {
-                if (owner != address(0) && !isTracked[owner]) {
+                if (owner != address(0) && !_isTrackedUser(owner, trackedUsers)) {
                     tempOwners[count] = owner;
                     tempTokenIds[count] = tokenId;
                     count++;
@@ -340,5 +334,20 @@ contract OwnershipBalanceInvariant is Test {
         trackedSupply = totalSupply - untrackedSupply;
         
         isValid = (balanceMismatches == 0 && untrackedSupply == 0);
+    }
+    
+    /**
+     * @notice Helper function to check if a user is in tracked users array
+     * @param user The user address to check
+     * @param trackedUsers Array of tracked users
+     * @return isTracked Whether the user is tracked
+     */
+    function _isTrackedUser(address user, address[] memory trackedUsers) private pure returns (bool isTracked) {
+        for (uint256 i = 0; i < trackedUsers.length; i++) {
+            if (trackedUsers[i] == user) {
+                return true;
+            }
+        }
+        return false;
     }
 }

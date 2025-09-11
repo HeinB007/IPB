@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -58,7 +58,8 @@ contract TokenSupplyInvariant is Test {
         
         // Alice subdivides her token
         vm.prank(alice);
-        ipb.subdivide(1);
+        bytes memory data = abi.encode(uint256(1));
+        ipb.exec(1, data);
         
         uint256 newSupply = ipb.nextTokenId();
         
@@ -74,7 +75,8 @@ contract TokenSupplyInvariant is Test {
         
         // Perform some operations
         vm.prank(alice);
-        ipb.subdivide(1);
+        bytes memory data2 = abi.encode(uint256(1));
+        ipb.exec(1, data2);
         
         uint256 supply2 = ipb.nextTokenId();
         assertGe(supply2, supply1, "Token supply should not decrease");

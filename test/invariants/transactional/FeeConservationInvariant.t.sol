@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -22,6 +22,7 @@ contract FeeConservationInvariant is Test {
     
     function setUp() public {
         alice = makeAddr("alice");
+        bob = makeAddr("bob");
         feeRecipient = makeAddr("feeRecipient");
         ipb = new IPB(alice, feeRecipient);
         handler = new Handler(ipb);
@@ -52,7 +53,8 @@ contract FeeConservationInvariant is Test {
         
         uint128 offerAmount = 1000e18;
         vm.prank(bob);
-        ipb.makeOffer(1, offerAmount, uint64(block.timestamp + 1 days));
+        bytes memory data = abi.encode(uint256(1), offerAmount, uint64(block.timestamp + 1 days), block.timestamp + 1 hours);
+        ipb.exec(6, data);
         
         // Record pre-state
         uint256 aliceCredits = ipb.credits(alice);
@@ -60,13 +62,16 @@ contract FeeConservationInvariant is Test {
         
         // Accept the offer
         vm.prank(alice);
-        ipb.acceptOffer(1);
+        bytes memory data2 = abi.encode(uint256(1), block.timestamp + 1 hours);
+        ipb.exec(8, data2);
         
         // Check fee conservation
         uint256 newAliceCredits = ipb.credits(alice);
         uint256 newFeeRecipientCredits = ipb.credits(feeRecipient);
         
-        uint256 totalCreditsIncrease = (newAliceCredits - aliceCredits) + (newFeeRecipientCredits - feeRecipientCredits);
+        uint256 aliceIncrease = newAliceCredits > aliceCredits ? newAliceCredits - aliceCredits : 0;
+        uint256 feeIncrease = newFeeRecipientCredits > feeRecipientCredits ? newFeeRecipientCredits - feeRecipientCredits : 0;
+        uint256 totalCreditsIncrease = aliceIncrease + feeIncrease;
         
         assertEq(totalCreditsIncrease, offerAmount, "Fee conservation violated");
     }

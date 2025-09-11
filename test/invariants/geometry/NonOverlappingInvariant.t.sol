@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -109,7 +109,7 @@ contract NonOverlappingInvariant is Test {
                 try ipb.getParcel(tokenId) returns (
                     address, 
                     uint32 x1, uint32 y1, uint32 x2, uint32 y2,
-                    uint8, uint128, uint64, address, uint64,
+                    uint8, address, uint64, uint64, uint120, uint64,
                     string memory, string memory, string memory, string memory
                 ) {
                     activeParcels[index] = ParcelCoords({
@@ -169,11 +169,11 @@ contract NonOverlappingInvariant is Test {
         if (tokenId1 == tokenId2) return false;
         
         // Get first parcel coordinates
-        (uint16 x1_1, uint16 y1_1, uint16 x2_1, uint16 y2_1) = getParcelCoordinates(tokenId1);
+        (uint32 x1_1, uint32 y1_1, uint32 x2_1, uint32 y2_1) = getParcelCoordinates(tokenId1);
         if (x1_1 == 0 && y1_1 == 0 && x2_1 == 0 && y2_1 == 0) return false; // Parcel doesn't exist
         
         // Get second parcel coordinates
-        (uint16 x1_2, uint16 y1_2, uint16 x2_2, uint16 y2_2) = getParcelCoordinates(tokenId2);
+        (uint32 x1_2, uint32 y1_2, uint32 x2_2, uint32 y2_2) = getParcelCoordinates(tokenId2);
         if (x1_2 == 0 && y1_2 == 0 && x2_2 == 0 && y2_2 == 0) return false; // Parcel doesn't exist
         
         // Check overlap

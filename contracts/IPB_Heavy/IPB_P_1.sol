@@ -46,6 +46,7 @@ contract IPB {
     error ZeroAddressQuery();
     error TokenIdOverflow();
     error TransactionExpired();
+    error NotOnCanonicalGrid();
 
     // ========= Ownership/Admin =========
     address public admin;
@@ -266,6 +267,9 @@ contract IPB {
         // ================= EFFECTS =================
         // Update all state atomically before external calls
         
+        // Clear any lingering bids (expired AND active) before burning the token.
+        _refundAndClearAllBids(tokenId);
+        
         // Credit the fee recipient directly
         uint256 fee = subdivideFeeDAI;
         if (fee > 0) {
@@ -395,7 +399,6 @@ contract IPB {
         address buyer = msg.sender;
         uint256 price = uint256(p.listPrice);
 
-        _pullDAI(buyer, price);
         _refundAndClearAllBids(tokenId);
         
         uint256 fee = _calculateFinalFee(price, saleFeeBps);
@@ -411,6 +414,7 @@ contract IPB {
         
         _transfer(seller, buyer, tokenId);
         emit Purchased(tokenId, seller, buyer, price, fee);
+        _pullDAI(buyer, price);
     }
 
 
@@ -436,13 +440,13 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             _releaseEscrowToCredits(cur.buyer, cur.amount);
         }
 
-        uint256 totalPullAmount = uint256(amount) + fee;
-        _pullDAI(msg.sender, totalPullAmount);
-
         if (fee > 0) credits[feeRecipient] += fee;
         
         offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
         emit OfferMade(tokenId, msg.sender, amount, fee, expiry);
+        
+        uint256 totalPullAmount = uint256(amount) + fee;
+        _pullDAI(msg.sender, totalPullAmount);
     }
 
     function _cancelOffer(uint256 tokenId) internal {
@@ -521,8 +525,6 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             if (total < minNext) revert RentTooLow();
         }
 
-        _pullDAI(msg.sender, total);
-
         if (rp.proposer != address(0) && rp.expiry > block.timestamp) {
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
@@ -531,6 +533,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
         });
         emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
+        _pullDAI(msg.sender, total);
     }
 
     function _cancelRentProposal(uint256 tokenId) internal {
@@ -641,17 +644,14 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (amount == 0) amount = bal;
         if (amount == 0 || amount > bal) revert InvalidParam();
         
-        credits[msg.sender] = 0;
+        credits[msg.sender] = bal - amount;
+        emit CreditsWithdrawn(msg.sender, amount);
         
         bool success = _pushDAI(msg.sender, amount);
         
         if (!success) {
-            credits[msg.sender] = bal; 
             revert DAI_TransferFail();
         }
-
-        credits[msg.sender] = bal - amount;
-        emit CreditsWithdrawn(msg.sender, amount);
     }
 
 
@@ -804,7 +804,6 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         ParcelData memory p = parcels[tokenId];
         // Only check for ACTIVE_AVAILABLE state
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
-        if (_hasActiveBids(tokenId)) revert InvalidState();
         if (p.tenant != address(0) || p.rentalExpiry != 0) revert InvalidState();
         _validateCoords(p.x1, p.y1, p.x2, p.y2);
         x1 = p.x1; y1 = p.y1; x2 = p.x2; y2 = p.y2;
@@ -828,7 +827,6 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             ParcelData memory p = parcels[id];
             // Only check initial conditions for atomic merge
             if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
-            if (_hasActiveBids(id)) revert InvalidState();
             if (p.tenant != address(0) || p.rentalExpiry != 0) revert InvalidState();
             _validateCoords(p.x1, p.y1, p.x2, p.y2);
             uint32 wi = p.x2 - p.x1;
@@ -841,6 +839,12 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             unchecked { ++i; }
         }
         if (maxX - minX != w0 * 2 || maxY - minY != w0 * 2) revert NotAdjacent2x2();
+        // FIX: Ensure the new parent parcel aligns with the canonical grid.
+      // Its width is w0 * 2 (or w0 << 1), and its origin is (minX, minY).
+       uint32 parentW = w0 << 1;
+        if ((minX & (parentW - 1)) != 0 || (minY & (parentW - 1)) != 0) {
+            revert NotOnCanonicalGrid();
+        }
         uint8 seen;
         for (uint256 i; i < 4; ) {
             ParcelData memory p = parcels[ids[i]];

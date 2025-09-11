@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -51,12 +51,13 @@ contract StatePropertyInvariant is Test {
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.getParcel(tokenId) returns (
                 address, // owner
-                uint16, uint16, uint16, uint16, // coordinates
+                uint32, uint32, uint32, uint32, // coordinates
                 uint8 state, 
-                uint128 listPrice, 
-                uint64 listExpiry, 
                 address tenant, 
                 uint64 rentalExpiry,
+                uint64, // lastUpdated
+                uint120 listPrice, 
+                uint64 listExpiry, 
                 string memory, string memory, string memory, string memory // metadata
             ) {
                 // Check rental state consistency
@@ -188,10 +189,11 @@ contract StatePropertyInvariant is Test {
         try ipb.getParcel(tokenId) returns (
             address, uint32, uint32, uint32, uint32,
             uint8 _state,
-            uint128 _listPrice,
-            uint64 _listExpiry,
             address _tenant,
             uint64 _rentalExpiry,
+            uint64, // lastUpdated
+            uint120 _listPrice,
+            uint64 _listExpiry,
             string memory, string memory, string memory, string memory
         ) {
             exists = true;
@@ -241,7 +243,7 @@ contract StatePropertyInvariant is Test {
         uint256 nextTokenId = ipb.nextTokenId();
         
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
-            (bool exists,, bool rentalConsistent, bool listingConsistent,,,,,) = this.checkStatePropertyConsistency(tokenId);
+            (bool exists,, bool rentalConsistent, bool listingConsistent,,,,) = this.checkStatePropertyConsistency(tokenId);
             
             if (exists) {
                 totalParcels++;
@@ -289,7 +291,7 @@ contract StatePropertyInvariant is Test {
         // Count existing parcels
         uint256 existingCount = 0;
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
-            (bool exists,,,,,,,,) = this.checkStatePropertyConsistency(tokenId);
+            (bool exists,,,,,,,) = this.checkStatePropertyConsistency(tokenId);
             if (exists) {
                 existingCount++;
             }
@@ -356,7 +358,7 @@ contract StatePropertyInvariant is Test {
         uint256 nextTokenId = ipb.nextTokenId();
         
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
-            (bool exists, uint8 state,,,,,,,,) = this.checkStatePropertyConsistency(tokenId);
+            (bool exists, uint8 state,,,,,,) = this.checkStatePropertyConsistency(tokenId);
             
             if (exists) {
                 totalCount++;

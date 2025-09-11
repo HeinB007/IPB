@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -42,6 +42,7 @@ contract SelfActionInvariant is Test {
         
         vm.expectRevert();
         vm.prank(alice);
-        ipb.makeOffer(tokenId, 1000e18, uint64(block.timestamp + 1 days));
+        bytes memory data = abi.encode(tokenId, uint128(1000e18), uint64(block.timestamp + 1 days), block.timestamp + 1 hours);
+        ipb.exec(6, data);
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity ^0.8.27;
 
+import {Test, console} from "forge-std/Test.sol";
 import "../../contracts/IPB_Heavy/IPB_P_1.sol";
 
 /**
@@ -12,7 +13,7 @@ import "../../contracts/IPB_Heavy/IPB_P_1.sol";
  *      - Previous states for transitional invariants
  *      - Fee tracking for conservation invariants
  */
-contract Handler {
+contract Handler is Test {
     IPB public ipb;
     address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
     
@@ -138,8 +139,9 @@ contract Handler {
         
         _recordPreCallState(user, tokenId);
         
-        try vm.prank(user) {
-            ipb.makeOffer(tokenId, amount, expiry);
+        vm.prank(user);
+        bytes memory data = abi.encode(tokenId, amount, expiry, block.timestamp + 1 hours);
+        try ipb.exec(6, data) {
             successfulCalls++;
         } catch {
             // Expected to fail in some cases
@@ -161,8 +163,9 @@ contract Handler {
         
         _recordPreCallState(user, tokenId);
         
-        try vm.prank(user) {
-            ipb.acceptOffer(tokenId);
+        vm.prank(user);
+        bytes memory data = abi.encode(tokenId, block.timestamp + 1 hours);
+        try ipb.exec(8, data) {
             successfulCalls++;
         } catch {
             // Expected to fail if no offer exists
@@ -186,8 +189,10 @@ contract Handler {
         
         _recordPreCallState(user, tokenId);
         
-        try vm.prank(user) {
-            ipb.proposeRent(tokenId, dailyRate, daysCount);
+        vm.prank(user);
+        uint64 expiry = _getRandomExpiry(daysSeed);
+        bytes memory data = abi.encode(tokenId, dailyRate, daysCount, expiry, block.timestamp + 1 hours);
+        try ipb.exec(9, data) {
             successfulCalls++;
         } catch {
             // Expected to fail in some cases
@@ -204,8 +209,9 @@ contract Handler {
         
         uint256 amount = bound(amountSeed, 1, userCredits);
         
-        try vm.prank(user) {
-            ipb.withdrawCredits(amount);
+        vm.prank(user);
+        bytes memory data = abi.encode(amount);
+        try ipb.exec(15, data) {
             successfulCalls++;
         } catch {
             // Expected to fail in some cases
@@ -227,8 +233,9 @@ contract Handler {
         
         _recordPreCallState(user, tokenId);
         
-        try vm.prank(user) {
-            ipb.subdivide(tokenId);
+        vm.prank(user);
+        bytes memory data = abi.encode(tokenId);
+        try ipb.exec(1, data) {
             
             // Track new tokens created (subdivide creates 4 tokens)
             uint256 nextId = ipb.nextTokenId();
