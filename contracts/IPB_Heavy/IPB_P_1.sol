@@ -531,12 +531,16 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (total > MAX_PRICE_DAI) revert PriceTooHigh();
         
         RentProposal storage rp = rentProposals[tokenId];
-        if (rp.proposer != address(0) && rp.expiry > block.timestamp) {
-            uint256 minNext = (uint256(rp.totalAmount) * 110) / 100;
-            if (total < minNext) revert RentTooLow();
-        }
-
-        if (rp.proposer != address(0) && rp.expiry > block.timestamp) {
+        
+        // Check for a pre-existing proposal
+        if (rp.proposer != address(0)) {
+            // If it's still ACTIVE, enforce the outbidding rule
+            if (rp.expiry > block.timestamp) {
+                uint256 minNext = (uint256(rp.totalAmount) * 110) / 100;
+                if (total < minNext) revert RentTooLow();
+            }
+            
+            // ALWAYS refund the previous proposer (active or expired) before overwriting
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
         rentProposals[tokenId] = RentProposal({
@@ -587,8 +591,10 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         uint256 toOwner = total - fee;
         credits[o] += toOwner;
         if (fee > 0) credits[feeRecipient] += fee;
+          _refundAndClearOffer(tokenId);
         p.state = uint8(State.ACTIVE_RENTED);
         p.tenant = rp.proposer;
+
         p.rentalExpiry = uint64(block.timestamp + (uint256(rp.daysCount) * 1 days));
         p.lastUpdated = uint64(block.timestamp);
         address tenant = rp.proposer;

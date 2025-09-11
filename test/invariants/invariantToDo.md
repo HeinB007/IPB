@@ -22,3 +22,7 @@ This invariant generalizes the first, stating that the merge process perfectly c
 
 *   **Conservation of Value Invariant:**
     For any successful `_mergeParcels(T1, T2, T3, T4)` operation, the total DAI amount held in escrow for all active and expired bids summed across all four input parcels (`T1` through `T4`) immediately prior to the call is precisely equal to the total net increase in the `credits` balances of the respective bidders immediately after the call.
+
+
+    _______________
+    if a rental proposal is replaced by a higher one the previos highest rental proposal should be refunded 
