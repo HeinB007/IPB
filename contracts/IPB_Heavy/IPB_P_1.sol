@@ -154,8 +154,7 @@ contract IPB {
     event RentCancelled(uint256 indexed tokenId, address indexed proposer, uint256 amount);
     event RentAccepted(uint256 indexed tokenId, address indexed owner, address indexed tenant, uint256 total, uint256 rentExpiry, uint256 fee);
     event RentEnded(uint256 indexed tokenId);
-    event MediaUpdated(uint256 indexed tokenId, string url, string mediaUrl);
-    event NameUpdated(uint256 indexed tokenId, string name_, string description_);
+    event MetadataUpdated(uint256 indexed tokenId, string url, string mediaUrl, string name, string description);
     event CreditsWithdrawn(address indexed to, uint256 amount);
     event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint16 offerFeeBps, uint256 subdivideFeeDAI, uint256 mergeFeeDAI);
     event FeeRecipientUpdated(address indexed feeRecipient);
@@ -231,7 +230,9 @@ contract IPB {
         } else if (op == 10) { _cancelRentProposal(abi.decode(data, (uint256)));
         } else if (op == 11) { (uint256 tokenId, uint256 deadline) = abi.decode(data, (uint256, uint256)); _acceptRentProposal(tokenId, deadline);
         } else if (op == 12) { _endRental(abi.decode(data, (uint256)));
-        } else if (op == 13) { (uint256 tokenId, string memory url_, string memory media_) = abi.decode(data, (uint256, string, string)); _updateMedia(tokenId, url_, media_);
+        } else if (op == 13) { 
+            (uint256 tokenId, string memory url_, string memory media_, string memory name_, string memory desc_) = abi.decode(data, (uint256, string, string, string, string)); 
+            _updateMetadata(tokenId, url_, media_, name_, desc_);
         } else if (op == 15) { _withdrawCredits(abi.decode(data, (uint256)));
         } else if (op == 21) { (uint256 a, uint256 b, uint256 c, uint256 d) = abi.decode(data, (uint256, uint256, uint256, uint256)); _mergeParcels(a,b,c,d);
         } else { revert InvalidParam(); }
@@ -588,19 +589,34 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     }
 
     // ========= Media / Metadata =========
-    function _updateMedia(uint256 tokenId, string memory url_, string memory media_) internal {
+    function _updateMetadata(
+        uint256 tokenId,
+        string memory url_,
+        string memory media_,
+        string memory name_,
+        string memory desc_
+    ) internal {
         if (bytes(url_).length > 256) revert InvalidParam();
         if (bytes(media_).length > 256) revert InvalidParam();
-
+        if (bytes(name_).length > 128) revert InvalidParam();
+        if (bytes(desc_).length > 512) revert InvalidParam();
+        
         address o = ownerOf(tokenId);
         ParcelData storage p = parcels[tokenId];
-        if (msg.sender != o) {
-            if (p.state != uint8(State.ACTIVE_RENTED) || p.tenant != msg.sender) revert Unauthorized();
+
+        if (p.state == uint8(State.ACTIVE_RENTED)) {
+            if (msg.sender != p.tenant) revert Unauthorized();
+        } else {
+            if (msg.sender != o) revert NotOwner();
         }
+        
         p.url = url_;
         p.mediaUrl = media_;
+        p.name = name_;
+        p.description = desc_;
         p.lastUpdated = uint64(block.timestamp);
-        emit MediaUpdated(tokenId, url_, media_);
+        
+        emit MetadataUpdated(tokenId, url_, media_, name_, desc_);
     }
 
 
