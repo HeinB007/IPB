@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -121,11 +121,11 @@ contract BidTokenExistenceInvariant is Test {
         returns (bool hasOffer, bool hasRentProposal, bool tokenExists, address tokenOwner) 
     {
         // Check offers
-        (address offerBuyer,,) = ipb.offers(tokenId);
+        (address offerBuyer, uint128 offerAmt, uint64 offerExp) = ipb.offers(tokenId);
         hasOffer = (offerBuyer != address(0));
         
         // Check rent proposals
-        (address rentProposer,,,,) = ipb.rentProposals(tokenId);
+        (address rentProposer, uint128 rentTotal, uint128 rentDaily, uint64 rentDays, uint64 rentExp) = ipb.rentProposals(tokenId);
         hasRentProposal = (rentProposer != address(0));
         
         // Check token existence
@@ -181,8 +181,8 @@ contract BidTokenExistenceInvariant is Test {
         // First pass: count active bids
         uint256 activeBidCount = 0;
         for (uint256 tokenId = 1; tokenId <= maxCheck; tokenId++) {
-            (address offerBuyer,,) = ipb.offers(tokenId);
-            (address rentProposer,,,,) = ipb.rentProposals(tokenId);
+            (address offerBuyer, uint128 offerAmt2, uint64 offerExp2) = ipb.offers(tokenId);
+            (address rentProposer, uint128 rentTotal2, uint128 rentDaily2, uint64 rentDays2, uint64 rentExp2) = ipb.rentProposals(tokenId);
             
             if (offerBuyer != address(0) || rentProposer != address(0)) {
                 activeBidCount++;

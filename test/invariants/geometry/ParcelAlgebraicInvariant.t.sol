@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -49,8 +49,8 @@ contract ParcelAlgebraicInvariant is Test {
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.getParcel(tokenId) returns (
                 address, 
-                uint16 x1, uint16 y1, uint16 x2, uint16 y2,
-                uint8 state, uint128, uint64, address, uint64,
+                uint32 x1, uint32 y1, uint32 x2, uint32 y2,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 // Only check active parcels
@@ -133,8 +133,8 @@ contract ParcelAlgebraicInvariant is Test {
     {
         try ipb.getParcel(tokenId) returns (
             address, 
-            uint16 x1, uint16 y1, uint16 x2, uint16 y2,
-            uint8 state, uint128, uint64, address, uint64,
+            uint32 x1, uint32 y1, uint32 x2, uint32 y2,
+            uint8 state, address, uint64, uint64, uint120, uint64,
             string memory, string memory, string memory, string memory
         ) {
             isActive = (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED);

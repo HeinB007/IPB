@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -58,7 +58,7 @@ contract LifecycleInvariant is Test {
                 
                 // Get current state
                 try ipb.getParcel(tokenId) returns (
-                    address, uint16, uint16, uint16, uint16,
+                    address, uint32, uint32, uint32, uint32,
                     uint8 currentState, uint128, uint64, address, uint64,
                     string memory, string memory, string memory, string memory
                 ) {
@@ -101,7 +101,7 @@ contract LifecycleInvariant is Test {
         previousState = handler.previousState(tokenId);
         
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16,
+            address, uint32, uint32, uint32, uint32,
             uint8 _currentState, uint128, uint64, address, uint64,
             string memory, string memory, string memory, string memory
         ) {

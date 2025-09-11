@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -69,8 +69,8 @@ contract BurnStateInvariant is Test {
             bool parcelExists = true;
             
             try ipb.getParcel(tokenId) returns (
-                address, uint16, uint16, uint16, uint16,
-                uint8 state, uint128, uint64, address, uint64,
+                address, uint32, uint32, uint32, uint32,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 parcelState = state;
@@ -158,8 +158,8 @@ contract BurnStateInvariant is Test {
         
         // Check parcel existence and state
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16,
-            uint8 state, uint128, uint64, address, uint64,
+            address, uint32, uint32, uint32, uint32,
+            uint8 state, address, uint64, uint64, uint120, uint64,
             string memory, string memory, string memory, string memory
         ) {
             parcelExists = true;

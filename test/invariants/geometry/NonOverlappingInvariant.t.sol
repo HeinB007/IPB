@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -25,10 +25,10 @@ contract NonOverlappingInvariant is Test {
     
     struct ParcelCoords {
         uint256 tokenId;
-        uint16 x1;
-        uint16 y1;
-        uint16 x2;
-        uint16 y2;
+        uint32 x1;
+        uint32 y1;
+        uint32 x2;
+        uint32 y2;
     }
     
     address public alice;
@@ -108,7 +108,7 @@ contract NonOverlappingInvariant is Test {
             if (isParcelActive(tokenId)) {
                 try ipb.getParcel(tokenId) returns (
                     address, 
-                    uint16 x1, uint16 y1, uint16 x2, uint16 y2,
+                    uint32 x1, uint32 y1, uint32 x2, uint32 y2,
                     uint8, uint128, uint64, address, uint64,
                     string memory, string memory, string memory, string memory
                 ) {
@@ -145,8 +145,8 @@ contract NonOverlappingInvariant is Test {
      */
     function isParcelActive(uint256 tokenId) public view returns (bool active) {
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16,
-            uint8 state, uint128, uint64, address, uint64,
+            address, uint32, uint32, uint32, uint32,
+            uint8 state, address, uint64, uint64, uint120, uint64,
             string memory, string memory, string memory, string memory
         ) {
             return (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED);
@@ -196,12 +196,12 @@ contract NonOverlappingInvariant is Test {
     function getParcelCoordinates(uint256 tokenId) 
         public 
         view 
-        returns (uint16 x1, uint16 y1, uint16 x2, uint16 y2) 
+        returns (uint32 x1, uint32 y1, uint32 x2, uint32 y2) 
     {
         try ipb.getParcel(tokenId) returns (
             address, 
-            uint16 _x1, uint16 _y1, uint16 _x2, uint16 _y2,
-            uint8 state, uint128, uint64, address, uint64,
+            uint32 _x1, uint32 _y1, uint32 _x2, uint32 _y2,
+            uint8 state, address, uint64, uint64, uint120, uint64,
             string memory, string memory, string memory, string memory
         ) {
             if (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED) {

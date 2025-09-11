@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -186,7 +186,7 @@ contract StatePropertyInvariant is Test {
         ) 
     {
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16,
+            address, uint32, uint32, uint32, uint32,
             uint8 _state,
             uint128 _listPrice,
             uint64 _listExpiry,

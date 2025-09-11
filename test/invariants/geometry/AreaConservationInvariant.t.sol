@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -73,8 +73,8 @@ contract AreaConservationInvariant is Test {
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.getParcel(tokenId) returns (
                 address, // owner
-                uint16 x1, uint16 y1, uint16 x2, uint16 y2,
-                uint8 state, uint128, uint64, address, uint64,
+                uint32 x1, uint32 y1, uint32 x2, uint32 y2,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 // Check if parcel is in an active state
@@ -109,7 +109,7 @@ contract AreaConservationInvariant is Test {
             uint256[] memory tokenIds,
             uint256[] memory areas,
             uint8[] memory states,
-            uint16[4][] memory coordinates
+            uint32[4][] memory coordinates
         ) 
     {
         uint256 nextTokenId = ipb.nextTokenId();
@@ -118,8 +118,8 @@ contract AreaConservationInvariant is Test {
         uint256 activeCount = 0;
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.getParcel(tokenId) returns (
-                address, uint16, uint16, uint16, uint16,
-                uint8 state, uint128, uint64, address, uint64,
+                address, uint32, uint32, uint32, uint32,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 if (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED) {
@@ -134,14 +134,14 @@ contract AreaConservationInvariant is Test {
         tokenIds = new uint256[](activeCount);
         areas = new uint256[](activeCount);
         states = new uint8[](activeCount);
-        coordinates = new uint16[4][](activeCount);
+        coordinates = new uint32[4][](activeCount);
         
         uint256 index = 0;
         for (uint256 tokenId = 1; tokenId < nextTokenId && index < activeCount; tokenId++) {
             try ipb.getParcel(tokenId) returns (
                 address, 
-                uint16 x1, uint16 y1, uint16 x2, uint16 y2,
-                uint8 state, uint128, uint64, address, uint64,
+                uint32 x1, uint32 y1, uint32 x2, uint32 y2,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 if (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED) {
@@ -185,8 +185,8 @@ contract AreaConservationInvariant is Test {
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             try ipb.getParcel(tokenId) returns (
                 address, 
-                uint16 x1, uint16 y1, uint16 x2, uint16 y2,
-                uint8 state, uint128, uint64, address, uint64,
+                uint32 x1, uint32 y1, uint32 x2, uint32 y2,
+                uint8 state, address, uint64, uint64, uint120, uint64,
                 string memory, string memory, string memory, string memory
             ) {
                 if (state == ACTIVE_AVAILABLE || state == ACTIVE_LISTED || state == ACTIVE_RENTED) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -45,9 +45,9 @@ contract EscrowReleaseInvariant is Test {
         for (uint256 tokenId = 1; tokenId < nextTokenId; tokenId++) {
             // Get parcel data
             try ipb.getParcel(tokenId) returns (
-                address, uint16, uint16, uint16, uint16,
-                uint8 state, uint128, uint64, address, uint64,
-                string memory, string memory, string memory, string memory
+                address, uint32, uint32, uint32, uint32,
+                uint8 state, address, uint64, uint64, uint120,
+                uint64, string memory, string memory, string memory, string memory
             ) {
                 // Check if parcel is inactive
                 if (state == 3 || state == 4) { // INACTIVE_SUBDIVIDED = 3, INACTIVE_MERGED = 4
@@ -65,7 +65,7 @@ contract EscrowReleaseInvariant is Test {
                     assertEq(offerExpiry, 0, "Inactive token should have zero offer expiry");
                     
                     // Check rent proposals - should have no active rent proposal
-                    (address rentProposer, uint128 rentTotalAmount, uint128, uint64, uint64 rentExpiry) = ipb.rentProposals(tokenId);
+                    (address rentProposer, uint128 rentTotalAmount, uint128 dailyRate, uint64 daysCount, uint64 rentExpiry) = ipb.rentProposals(tokenId);
                     assertEq(
                         rentProposer,
                         address(0),
@@ -81,8 +81,8 @@ contract EscrowReleaseInvariant is Test {
                 // We still need to check if there are any lingering offers or rent proposals
                 
                 // Even for non-existent tokens, there should be no offers or rent proposals
-                (address offerBuyer,,) = ipb.offers(tokenId);
-                (address rentProposer,,,,) = ipb.rentProposals(tokenId);
+                (address offerBuyer, uint128 offerAmt, uint64 offerExp) = ipb.offers(tokenId);
+                (address rentProposer, uint128 rentTotal, uint128 rentDaily, uint64 rentDays, uint64 rentExp) = ipb.rentProposals(tokenId);
                 
                 // Non-existent tokens should definitely have no bids
                 assertEq(offerBuyer, address(0), "Non-existent token should have no offer");
@@ -104,19 +104,19 @@ contract EscrowReleaseInvariant is Test {
         returns (bool isInactive, bool hasOffer, bool hasRentProposal) 
     {
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16,
-            uint8 state, uint128, uint64, address, uint64,
-            string memory, string memory, string memory, string memory
+            address, uint32, uint32, uint32, uint32,
+            uint8 state, address, uint64, uint64, uint120,
+            uint64, string memory, string memory, string memory, string memory
         ) {
             isInactive = (state == 3 || state == 4); // INACTIVE_SUBDIVIDED or INACTIVE_MERGED
         } catch {
             isInactive = true; // Non-existent tokens are considered inactive
         }
         
-        (address offerBuyer,,) = ipb.offers(tokenId);
+        (address offerBuyer, uint128 offerAmt2, uint64 offerExp2) = ipb.offers(tokenId);
         hasOffer = (offerBuyer != address(0));
         
-        (address rentProposer,,,,) = ipb.rentProposals(tokenId);
+        (address rentProposer, uint128 rentTotal2, uint128 rentDaily2, uint64 rentDays2, uint64 rentExp2) = ipb.rentProposals(tokenId);
         hasRentProposal = (rentProposer != address(0));
     }
     

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity ^0.8.30;
 
-import "forge-std/Test.sol";
 import "../../contracts/IPB_Heavy/IPB_P_1.sol";
 
 /**
@@ -13,7 +12,7 @@ import "../../contracts/IPB_Heavy/IPB_P_1.sol";
  *      - Previous states for transitional invariants
  *      - Fee tracking for conservation invariants
  */
-contract Handler is Test {
+contract Handler {
     IPB public ipb;
     address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
     
@@ -253,9 +252,9 @@ contract Handler is Test {
         
         // Record previous state for lifecycle invariant
         try ipb.getParcel(tokenId) returns (
-            address, uint16, uint16, uint16, uint16, 
-            uint8 state, uint128, uint64, address, uint64, 
-            string memory, string memory, string memory, string memory
+            address, uint32, uint32, uint32, uint32,
+            uint8 state, address, uint64, uint64, uint120,
+            uint64, string memory, string memory, string memory, string memory
         ) {
             previousState[tokenId] = state;
         } catch {
