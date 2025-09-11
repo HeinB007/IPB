@@ -256,6 +256,11 @@ contract IPB {
     // ========= Subdivision: single atomic function with CEI pattern =========
 
     function _subdivideParcel(uint256 tokenId) internal {
+        // ELEGANT FIX: Automatically clean up any stale, expired listing state
+        // before proceeding with checks. This prevents unnecessary reverts and
+        // saves the user from sending a separate cancel transaction.
+        _clearIfExpiredListing(tokenId);
+
         // ================= CHECKS =================
         // Perform all validation upfront
         (address o, uint32 x1, uint32 y1, uint32 x2, uint32 y2, uint32 w) = _precheckSubdivide(tokenId);
@@ -308,6 +313,12 @@ contract IPB {
     function _mergeParcels(uint256 a, uint256 b, uint256 c, uint256 d) internal {
         uint256[4] memory ids = [a, b, c, d];
         
+        // ELEGANT FIX: Atomically clean up stale listings for all four candidate
+        // parcels before running the comprehensive pre-check.
+        for (uint256 i = 0; i < 4; i++) {
+            _clearIfExpiredListing(ids[i]);
+        }
+
         // ================= CHECKS =================
         // Validate merge preconditions (ownership, geometry, state)
         (address o, uint32 minX, uint32 minY, uint32 w) = _precheckMerge(ids);
