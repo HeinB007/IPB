@@ -439,9 +439,6 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
         
-        uint256 fee = (uint256(amount) * offerFeeBps) / 10_000;
-        if (fee == 0 && amount > 0 && offerFeeBps > 0) { fee = 1; }
-
         Offer storage cur = offers[tokenId];
         if (cur.buyer != address(0)) {
             if (cur.expiry > block.timestamp) {
@@ -450,14 +447,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             }
             _releaseEscrowToCredits(cur.buyer, cur.amount);
         }
-
-        if (fee > 0) credits[feeRecipient] += fee;
         
         offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
-        emit OfferMade(tokenId, msg.sender, amount, fee, expiry);
+        emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
         
-        uint256 totalPullAmount = uint256(amount) + fee;
-        _pullDAI(msg.sender, totalPullAmount);
+        _pullDAI(msg.sender, uint256(amount));
     }
 
     function _cancelOffer(uint256 tokenId) internal {
