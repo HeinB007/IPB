@@ -424,29 +424,36 @@ contract IPB {
 
 
 function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 deadline) internal withLock(tokenId, 6) {
-        if (block.timestamp > deadline) revert TransactionExpired();
-        if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+    // ================= CHECKS =================
+    if (block.timestamp > deadline) revert TransactionExpired();
+    if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+    _clearIfExpiredListing(tokenId);
+    if (amount == 0 || amount > MAX_PRICE_DAI) revert PriceTooHigh();
+    if (expiry <= block.timestamp + 60) revert InvalidParam();
+    ParcelData storage p = parcels[tokenId];
+    if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
 
-        _clearIfExpiredListing(tokenId);
-        if (amount == 0 || amount > MAX_PRICE_DAI) revert PriceTooHigh();
-        if (expiry <= block.timestamp + 60) revert InvalidParam();
-        ParcelData storage p = parcels[tokenId];
-        if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
-        
-        Offer storage cur = offers[tokenId];
-        if (cur.buyer != address(0)) {
-            if (cur.expiry > block.timestamp) {
-                uint256 minNext = (uint256(cur.amount) * 105) / 100;
-                if (amount < minNext) revert OfferTooLow();
-            }
-            _releaseEscrowToCredits(cur.buyer, cur.amount);
+    Offer storage cur = offers[tokenId];
+
+    // ================= EFFECTS (Phase 1: Cleanup) =================
+    if (cur.buyer != address(0)) {
+        if (cur.expiry > block.timestamp) {
+            uint256 minNext = (uint256(cur.amount) * 105) / 100;
+            if (amount < minNext) revert OfferTooLow();
         }
-        
-        offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
-        emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
-        
-        _pullDAI(msg.sender, uint256(amount));
+        _releaseEscrowToCredits(cur.buyer, cur.amount);
     }
+
+    // ================= INTERACTION =================
+    // Pull funds from the new offerer BEFORE committing their offer to state.
+    // If this call reverts, no state is left inconsistent.
+    _pullDAI(msg.sender, uint256(amount));
+
+    // ================= EFFECTS (Phase 2: Commitment) =================
+    // Now that funds are secured in the contract, commit the state change.
+    offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
+    emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
+}
 
     function _cancelOffer(uint256 tokenId) internal {
         ParcelData storage p = parcels[tokenId];
@@ -507,37 +514,39 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
     // ========= Rentals =========
     function _proposeRent(uint256 tokenId, uint128 dailyRate, uint64 daysCount, uint64 expiry, uint256 deadline) internal withLock(tokenId, 9) {
-        if (block.timestamp > deadline) revert TransactionExpired();
-        if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+    // ================= CHECKS =================
+    if (block.timestamp > deadline) revert TransactionExpired();
+    if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
+    _clearIfExpiredListing(tokenId);
+    if (daysCount == 0 || daysCount > maxRentDays) revert InvalidParam();
+    if (expiry <= block.timestamp + 60) revert InvalidParam();
+    ParcelData storage p = parcels[tokenId];
+    if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
+    uint256 total = uint256(dailyRate) * uint256(daysCount);
+    if (total > MAX_PRICE_DAI) revert PriceTooHigh();
 
-        _clearIfExpiredListing(tokenId);
-        if (daysCount == 0 || daysCount > maxRentDays) revert InvalidParam();
-        if (expiry <= block.timestamp + 60) revert InvalidParam();
-        ParcelData storage p = parcels[tokenId];
-        if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
-        uint256 total = uint256(dailyRate) * uint256(daysCount);
-        if (total > MAX_PRICE_DAI) revert PriceTooHigh();
-        
-        RentProposal storage rp = rentProposals[tokenId];
-        
-        // Check for a pre-existing proposal
-        if (rp.proposer != address(0)) {
-            // If it's still ACTIVE, enforce the outbidding rule
-            if (rp.expiry > block.timestamp) {
-                uint256 minNext = (uint256(rp.totalAmount) * 105) / 100;
-                if (total < minNext) revert RentTooLow();
-            }
-            
-            // ALWAYS refund the previous proposer (active or expired) before overwriting
-            _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
+    RentProposal storage rp = rentProposals[tokenId];
+
+    // ================= EFFECTS (Phase 1: Cleanup) =================
+    if (rp.proposer != address(0)) {
+        if (rp.expiry > block.timestamp) {
+            uint256 minNext = (uint256(rp.totalAmount) * 105) / 100;
+            if (total < minNext) revert RentTooLow();
         }
-        rentProposals[tokenId] = RentProposal({
-            proposer: msg.sender, totalAmount: uint128(total),
-            dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
-        });
-        emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
-        _pullDAI(msg.sender, total);
+        _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
     }
+
+    // ================= INTERACTION =================
+    // Pull funds from the new proposer BEFORE committing their proposal to state.
+    _pullDAI(msg.sender, total);
+
+    // ================= EFFECTS (Phase 2: Commitment) =================
+    rentProposals[tokenId] = RentProposal({
+        proposer: msg.sender, totalAmount: uint128(total),
+        dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
+    });
+    emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
+}
 
     function _cancelRentProposal(uint256 tokenId) internal {
         ParcelData storage p = parcels[tokenId];
