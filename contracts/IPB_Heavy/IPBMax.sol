@@ -526,6 +526,13 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
         _clearIfExpiredListing(tokenId);
         if (daysCount == 0 || daysCount > maxRentDays) revert InvalidParam();
+
+        // NEW (PRE-VALIDATION): Ensure the calculated rental expiry will not overflow uint64.
+        // This calculation mimics the one in `_acceptRentProposal` to prevent proposals
+        // that are impossible to accept, thus closing a denial-of-service vector.
+        uint256 finalExpiry = block.timestamp + (uint256(daysCount) * 1 days);
+        if (finalExpiry > type(uint64).max) revert InvalidParam();
+
         if (expiry <= block.timestamp + 60) revert InvalidParam();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
