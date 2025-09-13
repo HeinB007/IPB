@@ -2,7 +2,7 @@
 pragma solidity ^0.8.27;
 
 import {Test, console} from "forge-std/Test.sol";
-import "../../contracts/IPB_Heavy/IPB_P_1.sol";
+import "../../contracts/IPB_Heavy/IPBMax.sol";
 
 /**
  * @title Handler - Base handler for IPB invariant testing

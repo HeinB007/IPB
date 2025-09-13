@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
-import "../contracts/IPB_Heavy/IPB_P_1.sol";
+import "../contracts/IPB_Heavy/IPBMax.sol";
 
 /**
  * @title IPBViolationTest - Demonstrating Invariant Violation Detection

@@ -75,7 +75,10 @@ contract IPB {
             // 3. Enable cleanup of expired/invalid states
             bool isSafeOp = (
                 op == 4  || // _cancelListing - allows users to regain control of listed assets during pause
-                op == 15    // _withdrawCredits
+                op == 7  || // _cancelOffer - allows users to retrieve escrowed offer funds during pause
+                op == 10 || // _cancelRentProposal - allows users to retrieve escrowed rent proposal funds during pause
+                op == 12 || // _endRental - allows cleanup of expired rentals during pause
+                op == 15    // _withdrawCredits - allows users to withdraw available credits during pause
             );
             if (!isSafeOp) revert ContractPaused();
         }
@@ -252,7 +255,17 @@ contract IPB {
         admin = newAdmin;
     }
 
-    
+    /**
+     * @notice Pauses or unpauses the contract
+     * @dev Can only be called by admin. When paused, only cleanup operations are allowed.
+     * @param _paused True to pause, false to unpause
+     */
+    function setPaused(bool _paused) external onlyAdmin {
+        paused = _paused;
+        emit Paused(_paused);
+    }
+
+
     // ========= Subdivision: single atomic function with CEI pattern =========
 
     function _subdivideParcel(uint256 tokenId) internal withLock(tokenId, 1) {

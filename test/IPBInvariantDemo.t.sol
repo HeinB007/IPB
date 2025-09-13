@@ -2,7 +2,7 @@
 pragma solidity ^0.8.19;
 
 // Import our IPB contract directly
-import "../contracts/IPB_Heavy/IPB_P_1.sol";
+import "../contracts/IPB_Heavy/IPBMax.sol";
 
 /**
  * @title IPBInvariantDemo - Demonstration of Invariant Test Logic

@@ -9,7 +9,7 @@ interface IERC20Minimal {
 }
 
 // Import our IPB contract directly
-import "../contracts/IPB_Heavy/IPB_P_1.sol";
+import "../contracts/IPB_Heavy/IPBMax.sol";
 
 contract IPBStandaloneTest {
     address constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
