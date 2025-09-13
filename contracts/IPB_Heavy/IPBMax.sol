@@ -255,7 +255,7 @@ contract IPB {
     
     // ========= Subdivision: single atomic function with CEI pattern =========
 
-    function _subdivideParcel(uint256 tokenId) internal {
+    function _subdivideParcel(uint256 tokenId) internal withLock(tokenId, 1) {
         // ELEGANT FIX: Automatically clean up any stale, expired listing state
         // before proceeding with checks. This prevents unnecessary reverts and
         // saves the user from sending a separate cancel transaction.
@@ -265,9 +265,6 @@ contract IPB {
         // Perform all validation upfront
         (address o, uint32 x1, uint32 y1, uint32 x2, uint32 y2, uint32 w) = _precheckSubdivide(tokenId);
         if (o != msg.sender) revert NotOwner();
-        
-        // Ensure the asset is not locked from another operation
-        if (assetLocks[tokenId].holder != address(0)) revert AssetLocked();
         
         // ================= EFFECTS =================
         // Update all state atomically before external calls
@@ -310,7 +307,9 @@ contract IPB {
 
     // ========= Merge: single atomic function with CEI pattern =========
 
-    function _mergeParcels(uint256 a, uint256 b, uint256 c, uint256 d) internal {
+    // Lock the first parcel `a` to engage the user-level lock (userActiveOp),
+    // preventing self-conflict race conditions with other operations.
+    function _mergeParcels(uint256 a, uint256 b, uint256 c, uint256 d) internal withLock(a, 21) {
         uint256[4] memory ids = [a, b, c, d];
         
         // ELEGANT FIX: Atomically clean up stale listings for all four candidate
@@ -323,11 +322,6 @@ contract IPB {
         // Validate merge preconditions (ownership, geometry, state)
         (address o, uint32 minX, uint32 minY, uint32 w) = _precheckMerge(ids);
         if (o != msg.sender) revert NotOwner();
-        
-        // Verify none of the assets are locked
-        for (uint256 i = 0; i < 4; i++) {
-            if (assetLocks[ids[i]].holder != address(0)) revert AssetLocked();
-        }
         
         // ================= EFFECTS =================
         // Update all state atomically before external calls
@@ -442,7 +436,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         Offer storage cur = offers[tokenId];
         if (cur.buyer != address(0)) {
             if (cur.expiry > block.timestamp) {
-                uint256 minNext = (uint256(cur.amount) * 110) / 100;
+                uint256 minNext = (uint256(cur.amount) * 105) / 100;
                 if (amount < minNext) revert OfferTooLow();
             }
             _releaseEscrowToCredits(cur.buyer, cur.amount);
@@ -530,7 +524,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (rp.proposer != address(0)) {
             // If it's still ACTIVE, enforce the outbidding rule
             if (rp.expiry > block.timestamp) {
-                uint256 minNext = (uint256(rp.totalAmount) * 110) / 100;
+                uint256 minNext = (uint256(rp.totalAmount) * 105) / 100;
                 if (total < minNext) revert RentTooLow();
             }
             
