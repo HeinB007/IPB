@@ -35,7 +35,8 @@ contract IPB {
     error NotAdjacent2x2();
     error PriceTooHigh();
     error ZeroAddress();
-    error DAI_TransferFail();
+    error POL_TransferFail();
+    error POL_TransferInconsistency();
     error LockActive();
     error LockExpired();
     error InvalidLock();
@@ -88,15 +89,15 @@ contract IPB {
     // ========= Constants / Config =========
     uint256 public constant MAX_COORD = 8192;
     uint256 public constant GENESIS_TOKEN_ID = 1;
-    uint256 public constant MAX_PRICE_DAI = 1_000_000e18;
-    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    uint256 public constant MAX_PRICE_POL = 1_000_000e18;
+    address public constant POL = 0x0000000000000000000000000000000000001010;
     address public feeRecipient;
     uint16  public saleFeeBps;
     uint16  public rentFeeBps;
     uint16  public offerFeeBps;
-    uint256 public mergeFeeDAI;
-    uint256 public subdivideFeeDAI;
-    uint256 public minFeeDAI;
+    uint256 public mergeFeePOL;
+    uint256 public subdivideFeePOL;
+    uint256 public minFeePOL;
     uint16  public constant minParcelPrice=5;
     uint32  public constant OP_LOCK_SECS = 5 minutes;
     uint64  public maxListDuration;
@@ -160,7 +161,7 @@ contract IPB {
     event RentEnded(uint256 indexed tokenId);
     event MetadataUpdated(uint256 indexed tokenId, string url, string mediaUrl, string name, string description);
     event CreditsWithdrawn(address indexed to, uint256 amount);
-    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint16 offerFeeBps, uint256 subdivideFeeDAI, uint256 mergeFeeDAI);
+    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint16 offerFeeBps, uint256 subdivideFeePOL, uint256 mergeFeePOL);
     event FeeRecipientUpdated(address indexed feeRecipient);
     event EmergencyUnlocked(uint256 indexed tokenId, uint8 fromState);
     event MinFeeUpdated(uint256 newMinFee);
@@ -176,7 +177,7 @@ contract IPB {
         if (playerOne == address(0) || _feeRecipient == address(0)) revert ZeroAddress();
         admin = msg.sender;
         feeRecipient = _feeRecipient;
-        minFeeDAI = 20e18;
+        minFeePOL = 20e18;
         
         maxListDuration = 90 days;
         maxRentDays = 365 days;
@@ -286,7 +287,7 @@ contract IPB {
         _refundAndClearAllBids(tokenId);
         
         // Credit the fee recipient directly
-        uint256 fee = subdivideFeeDAI;
+        uint256 fee = subdivideFeePOL;
         if (fee > 0) {
             credits[feeRecipient] += fee;
         }
@@ -312,9 +313,9 @@ contract IPB {
         emit Subdivided(tokenId, firstNewId, firstNewId + 1, firstNewId + 2, firstNewId + 3);
         
         // ================= INTERACTIONS =================
-        // External DAI transfer happens last
+        // External POL transfer happens last
         if (fee > 0) {
-            _pullDAI(msg.sender, fee);
+            _pullPOL(msg.sender, fee);
         }
     }
 
@@ -358,7 +359,7 @@ contract IPB {
         parcels[parentId] = _newParcel(minX, minY, minX + (w << 1), minY + (w << 1));
         
         // Credit fee to recipient (no pending state needed)
-        uint256 fee = mergeFeeDAI;
+        uint256 fee = mergeFeePOL;
         if (fee > 0) {
             credits[feeRecipient] += fee;
         }
@@ -367,9 +368,9 @@ contract IPB {
         emit Merged(parentId, a, b, c, d);
         
         // ================= INTERACTIONS =================
-        // External DAI transfer happens last
+        // External POL transfer happens last
         if (fee > 0) {
-            _pullDAI(msg.sender, fee);
+            _pullPOL(msg.sender, fee);
         }
     }
 
@@ -378,7 +379,7 @@ contract IPB {
         if (block.timestamp > deadline) revert TransactionExpired();
         if (duration == 0 || duration > maxListDuration) revert InvalidParam();
 
-        if (price == 0 || price > MAX_PRICE_DAI) revert PriceTooHigh();
+        if (price == 0 || price > MAX_PRICE_POL) revert PriceTooHigh();
         address o = ownerOf(tokenId);
         if (o != msg.sender) revert NotOwner();
         ParcelData storage p = parcels[tokenId];
@@ -409,30 +410,30 @@ contract IPB {
         if (block.timestamp > deadline) revert TransactionExpired();
         address seller = ownerOf(tokenId);
         if (seller == msg.sender) revert Unauthorized();
-
+    
         ParcelData storage p = parcels[tokenId];
         if (p.listPrice > maxPrice) revert PriceTooHigh();
         if (p.state != uint8(State.ACTIVE_LISTED)) revert NotListed();
-        if (p.listExpiry != 0 && p.listExpiry < block.timestamp) revert ListingExpired();
+        if (p.listExpiry != 0 && p.listExpiry <= block.timestamp) revert ListingExpired();
         address buyer = msg.sender;
         uint256 price = uint256(p.listPrice);
-
+    
         _refundAndClearAllBids(tokenId);
-        
+            
         uint256 fee = _calculateFinalFee(price, saleFeeBps);
-
+    
         uint256 toSeller = price - fee;
         credits[seller] += toSeller;
         if (fee > 0) credits[feeRecipient] += fee;
-        
+            
         p.state = uint8(State.ACTIVE_AVAILABLE);
         p.listPrice = 0;
         p.listExpiry = 0;
         p.lastUpdated = uint64(block.timestamp);
-        
+            
         _transfer(seller, buyer, tokenId);
         emit Purchased(tokenId, seller, buyer, price, fee);
-        _pullDAI(buyer, price);
+        _pullPOL(buyer, price);
     }
 
 
@@ -441,7 +442,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
 
         _clearIfExpiredListing(tokenId);
-        if (amount == 0 || amount > MAX_PRICE_DAI) revert PriceTooHigh();
+        if (amount == 0 || amount > MAX_PRICE_POL) revert PriceTooHigh();
         if (expiry <= block.timestamp + 60) revert InvalidParam();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
@@ -455,10 +456,10 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             _releaseEscrowToCredits(cur.buyer, cur.amount);
         }
         
+        _pullPOL(msg.sender, uint256(amount));
+        
         offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
         emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
-        
-        _pullDAI(msg.sender, uint256(amount));
     }
 
     function _cancelOffer(uint256 tokenId) internal {
@@ -529,7 +530,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
         uint256 total = uint256(dailyRate) * uint256(daysCount);
-        if (total > MAX_PRICE_DAI) revert PriceTooHigh();
+        if (total > MAX_PRICE_POL) revert PriceTooHigh();
         
         RentProposal storage rp = rentProposals[tokenId];
         
@@ -544,12 +545,12 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             // ALWAYS refund the previous proposer (active or expired) before overwriting
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
+        _pullPOL(msg.sender, total);
         rentProposals[tokenId] = RentProposal({
             proposer: msg.sender, totalAmount: uint128(total),
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
         });
         emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
-        _pullDAI(msg.sender, total);
     }
 
     function _cancelRentProposal(uint256 tokenId) internal {
@@ -664,11 +665,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         
         credits[msg.sender] = bal - amount;
         emit CreditsWithdrawn(msg.sender, amount);
-        
-        bool success = _pushDAI(msg.sender, amount);
-        
+
+        bool success = _pushPOL(msg.sender, amount);
+
         if (!success) {
-            revert DAI_TransferFail();
+            revert POL_TransferFail();
         }
     }
 
@@ -689,7 +690,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
      * @notice Moves funds from a temporary escrow (Offer/Rent) to a user's withdrawable credits.
      * @dev This is a core accounting primitive. It signifies the end of a conditional hold on funds,
      * making them unconditionally available for withdrawal by the user. This function does NOT
-     * alter the contract's total DAI liability; it only re-categorizes it from an escrow
+     * alter the contract's total POL liability; it only re-categorizes it from an escrow
      * liability to a credits liability.
      * @param user The user whose credits are being topped up.
      * @param amount The amount to transfer from escrow to credits.
@@ -758,7 +759,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
     function _calculateFinalFee(uint256 amount, uint16 bps) internal view returns (uint256) {
         uint256 calculatedFee = (amount * bps) / 10_000;
-        uint256 fee = calculatedFee > minFeeDAI ? calculatedFee : minFeeDAI;
+        uint256 fee = calculatedFee > minFeePOL ? calculatedFee : minFeePOL;
         if (fee > amount) {
             fee = amount;
         }
@@ -771,6 +772,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             p.state = uint8(State.ACTIVE_AVAILABLE);
             p.listPrice = 0;
             p.listExpiry = 0;
+            p.lastUpdated = uint64(block.timestamp);
             emit ListingCancelled(tokenId);
         }
     }
@@ -812,6 +814,21 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if ((w & (w - 1)) != 0) revert NotSquareOrPowerOfTwo();
         if (w < minParent) revert TooSmallToSubdivide();
     }
+    
+    /**
+     * @dev Verifies that a parcel's origin is aligned to the canonical grid.
+     * @dev A parcel is aligned if its coordinates are a multiple of its width.
+     * For a power-of-two width 'w', (x % w == 0) is equivalent to (x & (w - 1) == 0).
+     * This uses a single bitwise OR for a more compact bytecode representation.
+     * @param x The parcel's starting x-coordinate.
+     * @param y The parcel's starting y-coordinate.
+     * @param w The parcel's width (must be a power of two).
+     */
+    function _checkCanonicalAlignment(uint32 x, uint32 y, uint32 w) internal pure {
+        if (((x & (w - 1)) | (y & (w - 1))) != 0) {
+            revert NotOnCanonicalGrid();
+        }
+    }
 
 
     function _precheckSubdivide(uint256 tokenId)
@@ -827,6 +844,9 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         x1 = p.x1; y1 = p.y1; x2 = p.x2; y2 = p.y2;
         w = x2 - x1;
         _validateSquarePow2Min(w, y2 - y1, 16);
+
+        // Call the new, centralized helper function.
+        _checkCanonicalAlignment(x1, y1, w);
     }
 
     function _precheckMerge(uint256[4] memory ids)
@@ -860,9 +880,9 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         // FIX: Ensure the new parent parcel aligns with the canonical grid.
       // Its width is w0 * 2 (or w0 << 1), and its origin is (minX, minY).
        uint32 parentW = w0 << 1;
-        if ((minX & (parentW - 1)) != 0 || (minY & (parentW - 1)) != 0) {
-            revert NotOnCanonicalGrid();
-        }
+
+        // Call the new, centralized helper function with the parent parcel's dimensions.
+        _checkCanonicalAlignment(minX, minY, parentW);
         uint8 seen;
         for (uint256 i; i < 4; ) {
             ParcelData memory p = parcels[ids[i]];
@@ -880,15 +900,28 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         w = w0;
     }
 
-    function _pullDAI(address from, uint256 amount) internal {
+    function _pullPOL(address from, uint256 amount) internal {
         if (amount == 0) return;
-        bool ok = IERC20(DAI).transferFrom(from, address(this), amount);
-        if (!ok) revert DAI_TransferFail();
+
+        // 1. Get the contract's POL balance before the transfer.
+        uint256 balanceBefore = IERC20(POL).balanceOf(address(this));
+
+        // 2. Execute the transfer.
+        bool ok = IERC20(POL).transferFrom(from, address(this), amount);
+        if (!ok) revert POL_TransferFail();
+
+        // 3. Get the balance after the transfer.
+        uint256 balanceAfter = IERC20(POL).balanceOf(address(this));
+
+        // 4. Verify that the amount requested was actually received.
+        if (balanceAfter - balanceBefore != amount) {
+            revert POL_TransferInconsistency();
+        }
     }
 
-    function _pushDAI(address to, uint256 amount) internal returns (bool) {
+    function _pushPOL(address to, uint256 amount) internal returns (bool) {
         if (amount == 0) return true;
-        return IERC20(DAI).transfer(to, amount);
+        return IERC20(POL).transfer(to, amount);
     }
 
 
