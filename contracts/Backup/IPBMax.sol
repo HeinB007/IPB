@@ -35,7 +35,8 @@ contract IPB {
     error NotAdjacent2x2();
     error PriceTooHigh();
     error ZeroAddress();
-    error DAI_TransferFail();
+    error POL_TransferFail();
+    error POL_TransferInconsistency();
     error LockActive();
     error LockExpired();
     error InvalidLock();

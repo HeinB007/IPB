@@ -11,36 +11,36 @@ interface IERC20Token {
 
 contract ConcurrencyControlTest is Test {
     IPB public ipb;
-    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant POL = 0x0000000000000000000000000000000000001010;
     address public admin = address(0x1);
     address public feeRecipient = address(0x2);
     address public playerOne = address(0x3);
     address public alice = address(0x4);
     address public bob = address(0x5);
-    
-    uint256 constant FORK_BLOCK = 18500000;
-    
+
+    uint256 constant FORK_BLOCK = 50000000; // Polygon mainnet block
+
     function setUp() public {
-        // Fork mainnet for DAI interaction
-        vm.createSelectFork(vm.envString("ETH_RPC_URL"), FORK_BLOCK);
-        
+        // Fork Polygon mainnet for POL interaction
+        vm.createSelectFork(vm.envString("POLYGON_RPC_URL"), FORK_BLOCK);
+
         // Deploy IPB contract (genesis parcel goes to playerOne)
         vm.prank(admin);
         ipb = new IPB(playerOne, feeRecipient);
-        
-        // Setup DAI for test users
-        deal(DAI, playerOne, 1000000e18);
-        deal(DAI, alice, 1000000e18);
-        deal(DAI, bob, 1000000e18);
-        
+
+        // Setup POL for test users
+        deal(POL, playerOne, 1000000e18);
+        deal(POL, alice, 1000000e18);
+        deal(POL, bob, 1000000e18);
+
         vm.prank(playerOne);
-        IERC20Token(DAI).approve(address(ipb), type(uint256).max);
-        
+        IERC20Token(POL).approve(address(ipb), type(uint256).max);
+
         vm.prank(alice);
-        IERC20Token(DAI).approve(address(ipb), type(uint256).max);
-        
+        IERC20Token(POL).approve(address(ipb), type(uint256).max);
+
         vm.prank(bob);
-        IERC20Token(DAI).approve(address(ipb), type(uint256).max);
+        IERC20Token(POL).approve(address(ipb), type(uint256).max);
     }
     
     function _subdivideGenesis() internal returns (uint256[4] memory) {
@@ -213,40 +213,40 @@ contract ConcurrencyControlTest is Test {
     // Test 10: Proper fee payment during subdivide
     function test_SubdivideFeePayment() public {
         uint256 feeRecipientBalanceBefore = ipb.credits(feeRecipient);
-        uint256 playerOneDAIBefore = IERC20Token(DAI).balanceOf(playerOne);
-        
+        uint256 playerOnePOLBefore = IERC20Token(POL).balanceOf(playerOne);
+
         // Subdivide with fee
         vm.prank(playerOne);
         bytes memory subdivideData = abi.encode(1);
         ipb.exec(1, subdivideData);
-        
+
         // Check fee was credited to recipient
-        uint256 fee = ipb.subdivideFeeDAI();
+        uint256 fee = ipb.subdivideFeePOL();
         if (fee > 0) {
             assertEq(ipb.credits(feeRecipient), feeRecipientBalanceBefore + fee);
-            // DAI should have been pulled from playerOne
-            assertEq(IERC20Token(DAI).balanceOf(playerOne), playerOneDAIBefore - fee);
+            // POL should have been pulled from playerOne
+            assertEq(IERC20Token(POL).balanceOf(playerOne), playerOnePOLBefore - fee);
         }
     }
     
     // Test 11: Proper fee payment during merge
     function test_MergeFeePayment() public {
         uint256[4] memory ids = _createMergeableParcels();
-        
+
         uint256 feeRecipientBalanceBefore = ipb.credits(feeRecipient);
-        uint256 playerOneDAIBefore = IERC20Token(DAI).balanceOf(playerOne);
-        
+        uint256 playerOnePOLBefore = IERC20Token(POL).balanceOf(playerOne);
+
         // Merge with fee
         vm.prank(playerOne);
         bytes memory mergeData = abi.encode(ids[0], ids[1], ids[2], ids[3]);
         ipb.exec(21, mergeData);
-        
+
         // Check fee was credited to recipient
-        uint256 fee = ipb.mergeFeeDAI();
+        uint256 fee = ipb.mergeFeePOL();
         if (fee > 0) {
             assertEq(ipb.credits(feeRecipient), feeRecipientBalanceBefore + fee);
-            // DAI should have been pulled from playerOne
-            assertEq(IERC20Token(DAI).balanceOf(playerOne), playerOneDAIBefore - fee);
+            // POL should have been pulled from playerOne
+            assertEq(IERC20Token(POL).balanceOf(playerOne), playerOnePOLBefore - fee);
         }
     }
 }

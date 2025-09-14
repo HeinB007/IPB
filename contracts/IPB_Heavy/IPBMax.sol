@@ -928,7 +928,31 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
     function _pushPOL(address to, uint256 amount) internal returns (bool) {
         if (amount == 0) return true;
-        return IERC20(POL).transfer(to, amount);
+
+        // 1. Record the contract's balance BEFORE the transfer.
+        uint256 balanceBefore = IERC20(POL).balanceOf(address(this));
+
+        // Defensively ensure the contract has enough funds to send.
+        if (balanceBefore < amount) {
+            return false;
+        }
+
+        // 2. Execute the transfer.
+        bool success = IERC20(POL).transfer(to, amount);
+
+        // 3. Record the contract's balance AFTER the transfer.
+        uint256 balanceAfter = IERC20(POL).balanceOf(address(this));
+
+        // 4. Validate BOTH the return value AND the balance change.
+        // The transaction is only considered successful if the transfer function returned true
+        // AND the contract's balance decreased by the exact amount specified.
+        // TODO: Investigate if delta check is needed for POL token (0x0000000000000000000000000000000000001010),
+        // as it may be trusted or behave differently than standard ERC-20 tokens.
+        if (!success || (balanceBefore - balanceAfter != amount)) {
+            return false;
+        }
+
+        return true;
     }
 
 
