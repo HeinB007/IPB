@@ -10,7 +10,9 @@
       "Bash(git checkout:*)",
       "WebSearch",
       "Bash(echo $PATH)",
-      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge --version)"
+      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge --version)",
+      "Bash(mv:*)",
+      "Bash(/Users/heinbezuidenhout/Desktop/T2/GrokCodeFastTests/test/InvariantGpt/RunAllInvariants.sh all)"
     ],
     "deny": [],
     "ask": []
