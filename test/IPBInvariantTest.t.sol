@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity 0.8.28;
 
 // Import our IPB contract directly
 import "../contracts/IPB_Heavy/IPBMax.sol";
 
-interface IERC20Full {
-    function mint(address to, uint256 amount) external;
-    function approve(address spender, uint256 amount) external returns (bool);
-    function balanceOf(address account) external view returns (uint256);
-    function transfer(address to, uint256 amount) external returns (bool);
-    function transferFrom(address from, address to, uint256 amount) external returns (bool);
-}
-
 /**
  * @title IPBInvariantTest - Simplified Invariant Test Implementation
  * @notice This test implements the core accounting invariant without Foundry's test framework
- * @dev Core invariant: DAI.balanceOf(contract) == total_liabilities
- *      Where: total_liabilities = SUM(credits) + SUM(offers.amount) + SUM(rentProposals.totalAmount)
+ * @dev Core invariant: address(ipb).balance == total_liabilities
+ *      Where: total_liabilities = SUM(credits) + totalOffersEscrowed + totalRentEscrowed
  */
 contract IPBInvariantTest {
     IPB public ipb;
-    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
     
     // Test actors
     address public alice = address(0x1);
@@ -47,18 +38,18 @@ contract IPBInvariantTest {
     }
     
     /**
-     * @notice Test the core invariant: contract DAI balance equals total liabilities
+     * @notice Test the core invariant: contract POL balance equals total liabilities
      */
     function testCoreAccountingInvariant() public {
         setup();
-        
-        uint256 contractBalance = IERC20Full(DAI).balanceOf(address(ipb));
+
+        uint256 contractBalance = address(ipb).balance;
         uint256 totalLiabilities = calculateTotalLiabilities();
-        
+
         assertEq(
             contractBalance,
             totalLiabilities,
-            "Core invariant violated: DAI balance != total liabilities"
+            "Core invariant violated: POL balance != total liabilities"
         );
     }
     
@@ -83,20 +74,19 @@ contract IPBInvariantTest {
      */
     function testInitialState() public {
         setup();
-        
-        uint256 contractBalance = IERC20Full(DAI).balanceOf(address(ipb));
+
+        uint256 contractBalance = address(ipb).balance;
         uint256 totalCredits = calculateTotalCredits();
-        uint256 totalOffers = calculateTotalOffers();
-        uint256 totalRentProposals = calculateTotalRentProposals();
-        
+        (uint256 totalOffersEscrowed, uint256 totalRentEscrowed) = ipb.totalEscrowed();
+
         // All should be zero initially
-        assertEq(contractBalance, 0, "Contract should have no DAI initially");
+        assertEq(contractBalance, 0, "Contract should have no POL initially");
         assertEq(totalCredits, 0, "Should have no credits initially");
-        assertEq(totalOffers, 0, "Should have no offers initially");
-        assertEq(totalRentProposals, 0, "Should have no rent proposals initially");
-        
+        assertEq(totalOffersEscrowed, 0, "Should have no offers escrowed initially");
+        assertEq(totalRentEscrowed, 0, "Should have no rent escrowed initially");
+
         // Core invariant should hold
-        uint256 totalLiabilities = totalCredits + totalOffers + totalRentProposals;
+        uint256 totalLiabilities = totalCredits + totalOffersEscrowed + totalRentEscrowed;
         assertEq(contractBalance, totalLiabilities, "Initial invariant violated");
     }
     
@@ -120,8 +110,9 @@ contract IPBInvariantTest {
      */
     function calculateTotalLiabilities() internal view returns (uint256 total) {
         total += calculateTotalCredits();
-        total += calculateTotalOffers();
-        total += calculateTotalRentProposals();
+        (uint256 offersEscrowed, uint256 rentEscrowed) = ipb.totalEscrowed();
+        total += offersEscrowed;
+        total += rentEscrowed;
         return total;
     }
     
@@ -137,33 +128,4 @@ contract IPBInvariantTest {
         return total;
     }
     
-    /**
-     * @notice Calculate total active offers
-     */
-    function calculateTotalOffers() internal view returns (uint256 total) {
-        // Check offers on genesis token (token ID 1)
-        (address buyer, uint128 amount,) = ipb.offers(1);
-        if (buyer != address(0)) {
-            total += amount;
-        }
-        
-        // In a full test, we'd iterate through all known tokens
-        // For this simple test, we just check the genesis token
-        return total;
-    }
-    
-    /**
-     * @notice Calculate total active rent proposals
-     */
-    function calculateTotalRentProposals() internal view returns (uint256 total) {
-        // Check rent proposals on genesis token (token ID 1)
-        (address proposer,, uint128 totalAmount,,) = ipb.rentProposals(1);
-        if (proposer != address(0)) {
-            total += totalAmount;
-        }
-        
-        // In a full test, we'd iterate through all known tokens
-        // For this simple test, we just check the genesis token
-        return total;
-    }
 }

@@ -221,7 +221,7 @@ contract ConcurrencyControlTest is Test {
         ipb.exec(1, subdivideData);
 
         // Check fee was credited to recipient
-        uint256 fee = ipb.subdivideFeePOL();
+        uint256 fee = ipb.subdivideFeeNative();
         if (fee > 0) {
             assertEq(ipb.credits(feeRecipient), feeRecipientBalanceBefore + fee);
             // POL should have been pulled from playerOne
@@ -242,7 +242,7 @@ contract ConcurrencyControlTest is Test {
         ipb.exec(21, mergeData);
 
         // Check fee was credited to recipient
-        uint256 fee = ipb.mergeFeePOL();
+        uint256 fee = ipb.mergeFeeNative();
         if (fee > 0) {
             assertEq(ipb.credits(feeRecipient), feeRecipientBalanceBefore + fee);
             // POL should have been pulled from playerOne

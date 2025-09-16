@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.30;
+pragma solidity 0.8.28;
 
 import "forge-std/Test.sol";
 import "../Handler.sol";
@@ -45,16 +45,11 @@ contract FeeConservationInvariant is Test {
     function test_offerAcceptanceFeeConservation() public {
         // Setup: Bob makes an offer on Alice's token
         vm.deal(bob, 10 ether);
-        vm.etch(handler.DAI(), address(new MockDAI()).code);
-        MockDAI(handler.DAI()).mint(bob, 10000e18);
-        
-        vm.prank(bob);
-        MockDAI(handler.DAI()).approve(address(ipb), type(uint256).max);
-        
+
         uint128 offerAmount = 1000e18;
         vm.prank(bob);
         bytes memory data = abi.encode(uint256(1), offerAmount, uint64(block.timestamp + 1 days), block.timestamp + 1 hours);
-        ipb.exec(6, data);
+        ipb.exec{value: offerAmount}(6, data);
         
         // Record pre-state
         uint256 aliceCredits = ipb.credits(alice);

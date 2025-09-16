@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
+pragma solidity 0.8.28;
 
 import "../contracts/IPB_Heavy/IPBMax.sol";
 
@@ -7,15 +7,15 @@ import "../contracts/IPB_Heavy/IPBMax.sol";
  * @title IPBGoldenInvariantTest - The Complete "Golden Test" Implementation
  * @notice This is the final implementation demonstrating the complete invariant testing approach
  * @dev This test shows how to implement comprehensive accounting invariant testing for complex DeFi contracts
- *      
+ *
  *      CORE PRINCIPLE: The "Golden Rule" of DeFi accounting
- *      Contract's DAI balance must ALWAYS equal the sum of all tracked liabilities
- *      
- *      Formula: DAI.balanceOf(contract) == SUM(credits) + SUM(offers) + SUM(rentProposals)
- *      
+ *      Contract's POL balance must ALWAYS equal the sum of all tracked liabilities
+ *
+ *      Formula: mockContractPOLBalance == SUM(credits) + totalOffersEscrowed + totalRentEscrowed
+ *
  *      This implementation demonstrates:
  *      ✓ Event-based state mirroring
- *      ✓ Comprehensive liability tracking  
+ *      ✓ Comprehensive liability tracking
  *      ✓ Fee calculation verification
  *      ✓ Invariant violation detection
  *      ✓ Edge case handling
@@ -23,15 +23,15 @@ import "../contracts/IPB_Heavy/IPBMax.sol";
  */
 contract IPBGoldenInvariantTest {
     IPB public ipb;
-    
+
     // Test actors
     address public alice = address(0x1);
     address public bob = address(0x2);
     address public charlie = address(0x3);
     address public feeRecipient = address(0x4);
-    
+
     // Mock tracking for demonstration (in real test, this would use vm.deal and mainnet fork)
-    uint256 public mockContractDAIBalance;
+    uint256 public mockContractPOLBalance;
     
     // Event-based state mirrors
     mapping(address => uint256) public creditsMirror;
@@ -39,8 +39,8 @@ contract IPBGoldenInvariantTest {
     mapping(uint256 => IPB.RentProposal) public rentProposalsMirror;
     
     // Flow tracking for debugging
-    uint256 public totalDAIIn;
-    uint256 public totalDAIOut;
+    uint256 public totalPOLIn;
+    uint256 public totalPOLOut;
     uint256 public operationCount;
     
     // Known token IDs for testing
@@ -60,11 +60,10 @@ contract IPBGoldenInvariantTest {
     
     function setup() public {
         ipb = new IPB(alice, feeRecipient);
-        mockContractDAIBalance = 0;
-        totalDAIIn = 0;
-        totalDAIOut = 0;
+        totalPOLIn = 0;
+        totalPOLOut = 0;
         operationCount = 0;
-        
+
         // Initialize with genesis token
         knownTokens.push(1);
     }
@@ -77,12 +76,12 @@ contract IPBGoldenInvariantTest {
         
         uint256 totalLiabilities = calculateTotalLiabilities();
         
-        emit InvariantCheck(mockContractDAIBalance, totalLiabilities, mockContractDAIBalance == totalLiabilities);
+        emit InvariantCheck(mockContractPOLBalance, totalLiabilities, mockContractPOLBalance == totalLiabilities);
         
         assertEq(
-            mockContractDAIBalance, 
+            mockContractPOLBalance, 
             totalLiabilities, 
-            "CRITICAL: Golden Rule violated - DAI balance != total liabilities"
+            "CRITICAL: Golden Rule violated - POL balance != total liabilities"
         );
     }
     
@@ -96,7 +95,7 @@ contract IPBGoldenInvariantTest {
         uint128 offerAmount = 1000e18;
         uint64 expiry = uint64(block.timestamp + 1 hours);
         
-        // Step 1: Make offer - DAI flows in, offer liability created
+        // Step 1: Make offer - POL flows in, offer liability created
         _simulateOfferMade(tokenId, bob, offerAmount, expiry);
         _checkInvariant("After offer made");
         
@@ -104,7 +103,7 @@ contract IPBGoldenInvariantTest {
         _simulateOfferAccepted(tokenId, alice, bob, offerAmount);
         _checkInvariant("After offer accepted");
         
-        // Step 3: Withdraw credits - DAI flows out, credits reduced
+        // Step 3: Withdraw credits - POL flows out, credits reduced
         uint256 aliceCredits = creditsMirror[alice];
         _simulateCreditsWithdrawn(alice, aliceCredits);
         _checkInvariant("After alice withdrawal");
@@ -114,7 +113,7 @@ contract IPBGoldenInvariantTest {
         _checkInvariant("After fee withdrawal");
         
         // Final state should be back to zero
-        assertEq(mockContractDAIBalance, 0, "Should be back to zero balance");
+        assertEq(mockContractPOLBalance, 0, "Should be back to zero balance");
         assertEq(calculateTotalLiabilities(), 0, "Should be back to zero liabilities");
     }
     
@@ -181,7 +180,7 @@ contract IPBGoldenInvariantTest {
         uint128 smallAmount = 1e18; // Very small amount
         _simulateOfferMade(1, bob, smallAmount, uint64(block.timestamp + 1 hours));
         
-        // Fee should be at least minFeeDAI even for small amounts
+        // Fee should be at least minFeePOL even for small amounts
         uint256 expectedFee = _calculateExpectedFee(smallAmount, 250); // 2.5% offer fee
         assertTrue(expectedFee > 0, "Fee should be positive even for small amounts");
         
@@ -206,18 +205,18 @@ contract IPBGoldenInvariantTest {
         _checkInvariant("Valid state established");
         
         // Intentionally create violation by manipulating mock balance
-        uint256 originalBalance = mockContractDAIBalance;
-        mockContractDAIBalance += 500e18; // Add untracked DAI
+        uint256 originalBalance = mockContractPOLBalance;
+        mockContractPOLBalance += 500e18; // Add untracked POL
         
         // This should detect the violation
         uint256 totalLiabilities = calculateTotalLiabilities();
         assertTrue(
-            mockContractDAIBalance != totalLiabilities,
+            mockContractPOLBalance != totalLiabilities,
             "Should detect invariant violation"
         );
         
         // Restore balance for cleanup
-        mockContractDAIBalance = originalBalance;
+        mockContractPOLBalance = originalBalance;
         _checkInvariant("After restoration");
     }
     
@@ -250,10 +249,10 @@ contract IPBGoldenInvariantTest {
         // Calculate fee
         uint256 fee = _calculateExpectedFee(amount, 250); // 2.5% offer fee
         
-        // Simulate DAI pull
+        // Simulate POL pull
         uint256 totalPull = uint256(amount) + fee;
-        mockContractDAIBalance += totalPull;
-        totalDAIIn += totalPull;
+        mockContractPOLBalance += totalPull;
+        totalPOLIn += totalPull;
         
         // Clear any existing offer
         if (offersMirror[tokenId].buyer != address(0)) {
@@ -295,9 +294,9 @@ contract IPBGoldenInvariantTest {
     }
     
     function _simulateRentProposed(uint256 tokenId, address proposer, uint128 dailyRate, uint64 daysCount, uint128 totalAmount) internal {
-        // Simulate DAI pull
-        mockContractDAIBalance += totalAmount;
-        totalDAIIn += totalAmount;
+        // Simulate POL pull
+        mockContractPOLBalance += totalAmount;
+        totalPOLIn += totalAmount;
         
         // Clear any existing rent proposal
         if (rentProposalsMirror[tokenId].proposer != address(0)) {
@@ -337,14 +336,14 @@ contract IPBGoldenInvariantTest {
     
     function _simulateCreditsWithdrawn(address user, uint256 amount) internal {
         creditsMirror[user] -= amount;
-        mockContractDAIBalance -= amount;
-        totalDAIOut += amount;
+        mockContractPOLBalance -= amount;
+        totalPOLOut += amount;
         emit StateOperation("CreditsWithdrawn", ++operationCount, 0, user, amount);
     }
     
     function _simulateSubdivisionFee(uint256 fee) internal {
-        mockContractDAIBalance += fee;
-        totalDAIIn += fee;
+        mockContractPOLBalance += fee;
+        totalPOLIn += fee;
         creditsMirror[feeRecipient] += fee;
         emit StateOperation("SubdivisionFee", ++operationCount, 0, feeRecipient, fee);
     }
@@ -353,17 +352,17 @@ contract IPBGoldenInvariantTest {
     
     function _calculateExpectedFee(uint256 amount, uint16 bps) internal pure returns (uint256) {
         uint256 calculatedFee = (amount * bps) / 10_000;
-        uint256 minFee = 20e18; // Mock minFeeDAI
+        uint256 minFee = 20e18; // Mock minFeePOL
         return calculatedFee > minFee ? calculatedFee : minFee;
     }
     
     function _checkInvariant(string memory context) internal {
         uint256 totalLiabilities = calculateTotalLiabilities();
         
-        emit InvariantCheck(mockContractDAIBalance, totalLiabilities, mockContractDAIBalance == totalLiabilities);
+        emit InvariantCheck(mockContractPOLBalance, totalLiabilities, mockContractPOLBalance == totalLiabilities);
         
         assertEq(
-            mockContractDAIBalance,
+            mockContractPOLBalance,
             totalLiabilities,
             string(abi.encodePacked("Invariant violated: ", context))
         );
@@ -376,36 +375,27 @@ contract IPBGoldenInvariantTest {
         total += creditsMirror[charlie];
         total += creditsMirror[feeRecipient];
         total += creditsMirror[address(this)];
-        
-        // Sum all active offers
-        for (uint256 i = 0; i < knownTokens.length; i++) {
-            if (offersMirror[knownTokens[i]].buyer != address(0)) {
-                total += offersMirror[knownTokens[i]].amount;
-            }
-        }
-        
-        // Sum all active rent proposals
-        for (uint256 i = 0; i < knownTokens.length; i++) {
-            if (rentProposalsMirror[knownTokens[i]].proposer != address(0)) {
-                total += rentProposalsMirror[knownTokens[i]].totalAmount;
-            }
-        }
-        
+
+        // Use contract's escrowed amounts instead of manual tracking
+        (uint256 offersEscrowed, uint256 rentEscrowed) = ipb.totalEscrowed();
+        total += offersEscrowed;
+        total += rentEscrowed;
+
         return total;
     }
     
     // ========= Invariant Functions (for manual calling) =========
     
     function checkGoldenRule() public view returns (bool valid, uint256 contractBalance, uint256 totalLiabilities) {
-        contractBalance = mockContractDAIBalance;
+        contractBalance = mockContractPOLBalance;
         totalLiabilities = calculateTotalLiabilities();
         valid = (contractBalance == totalLiabilities);
     }
     
-    function getDAIFlowSummary() public view returns (uint256 totalIn, uint256 totalOut, uint256 netBalance, uint256 contractBalance) {
-        totalIn = totalDAIIn;
-        totalOut = totalDAIOut;
+    function getPOLFlowSummary() public view returns (uint256 totalIn, uint256 totalOut, uint256 netBalance, uint256 contractBalance) {
+        totalIn = totalPOLIn;
+        totalOut = totalPOLOut;
         netBalance = totalIn - totalOut;
-        contractBalance = mockContractDAIBalance;
+        contractBalance = mockContractPOLBalance;
     }
 }

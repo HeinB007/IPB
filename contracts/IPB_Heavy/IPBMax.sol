@@ -1,19 +1,10 @@
-
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
-
-interface IERC20 {
-    function transfer(address to, uint256 amount) external returns (bool);
-    function transferFrom(address from,address to,uint256 amount) external returns (bool);
-    function balanceOf(address account) external view returns (uint256);
-    function allowance(address owner, address spender) external view returns (uint256);
-}
-
+pragma solidity 0.8.28;
+// Interplanetary Billboard , Designed for Polygon PoS using native POL for gas and payments
 contract IPB {
     // ========= ERC721 minimal =========
     string public constant name = "Interplanetary Billboard";
     string public constant symbol = "IPB";
-
     // ========= Errors =========
     error NotOwner();
     error Unauthorized();
@@ -35,11 +26,7 @@ contract IPB {
     error NotAdjacent2x2();
     error PriceTooHigh();
     error ZeroAddress();
-    error POL_TransferFail();
-    error POL_TransferInconsistency();
-    error LockActive();
-    error LockExpired();
-    error InvalidLock();
+    error NativeTransferFail();
     error UserLocked();
     error AssetLocked();
     error ContractPaused();
@@ -48,10 +35,14 @@ contract IPB {
     error TokenIdOverflow();
     error TransactionExpired();
     error NotOnCanonicalGrid();
+    error InvalidValue();
+    error EOAOnly();
+    error RecipientMustBeEOA();
 
     // ========= Ownership/Admin =========
     address public admin;
     modifier onlyAdmin() { if (msg.sender != admin) revert Unauthorized(); _; }
+    modifier onlyEOA() { if (msg.sender != tx.origin) revert EOAOnly(); _; }
 
     // ========= Reentrancy guards =========
     bool private _locked;
@@ -70,7 +61,7 @@ contract IPB {
     
     modifier notPaused(uint8 op) {
         if (paused) {
-            // However, certain operations are considered "safe" during pause as they:
+            // Certain operations are considered "safe" during pause as they:
             // 1. Return assets to base/available state without external interactions
             // 2. Allow users to regain control of trapped assets
             // 3. Enable cleanup of expired/invalid states
@@ -89,17 +80,14 @@ contract IPB {
     // ========= Constants / Config =========
     uint256 public constant MAX_COORD = 8192;
     uint256 public constant GENESIS_TOKEN_ID = 1;
-    uint256 public constant MAX_PRICE_POL = 1_000_000e18;
-    address public constant POL = 0x0000000000000000000000000000000000001010;
+    uint256 public constant MAX_PRICE_NATIVE = 1_000_000e18;
+    // POL is now native currency, no address constant needed
     address public feeRecipient;
     uint16  public saleFeeBps;
     uint16  public rentFeeBps;
-    uint16  public offerFeeBps;
-    uint256 public mergeFeePOL;
-    uint256 public subdivideFeePOL;
-    uint256 public minFeePOL;
-    uint16  public constant minParcelPrice=5;
-    uint32  public constant OP_LOCK_SECS = 5 minutes;
+    uint256 public mergeFeeNative;
+    uint256 public subdivideFeeNative;
+    uint256 public minFeeNative;
     uint64  public maxListDuration;
     uint64  public maxRentDays;
     bool    public paused;
@@ -132,6 +120,10 @@ contract IPB {
     // ========= Internal accounting (pull payments) =========
     mapping(address => uint256) public credits;
 
+    // ========= Escrow accounting (invariants) =========
+    uint256 public totalOffersEscrowed;
+    uint256 public totalRentEscrowed;
+
     // ========= Token ID counter =========
     uint256 public nextTokenId;
 
@@ -161,13 +153,12 @@ contract IPB {
     event RentEnded(uint256 indexed tokenId);
     event MetadataUpdated(uint256 indexed tokenId, string url, string mediaUrl, string name, string description);
     event CreditsWithdrawn(address indexed to, uint256 amount);
-    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint16 offerFeeBps, uint256 subdivideFeePOL, uint256 mergeFeePOL);
-    event FeeRecipientUpdated(address indexed feeRecipient);
-    event EmergencyUnlocked(uint256 indexed tokenId, uint8 fromState);
+    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint256 subdivideFeeNative, uint256 mergeFeeNative);
+    event FeeRecipientUpdated(address indexed oldRecipient, address indexed newRecipient);
     event MinFeeUpdated(uint256 newMinFee);
     event Paused(bool isPaused);
     event DurationsUpdated(uint64 maxListDuration, uint64 maxRentDays);
-    event SweepFailed(address indexed token, address indexed to, uint256 amount);
+    event ForcedFundsReceived(address indexed from, uint256 amount);
 
     // ========= Constructor =========
     constructor(
@@ -175,12 +166,13 @@ contract IPB {
         address _feeRecipient
     ) {
         if (playerOne == address(0) || _feeRecipient == address(0)) revert ZeroAddress();
+        if (!_isEOA(_feeRecipient)) revert RecipientMustBeEOA();
         admin = msg.sender;
         feeRecipient = _feeRecipient;
-        minFeePOL = 20e18;
-        
+        minFeeNative = 20e18;
+
         maxListDuration = 90 days;
-        maxRentDays = 365 days;
+        maxRentDays = 365;
 
         _mint(playerOne, GENESIS_TOKEN_ID);
         parcels[GENESIS_TOKEN_ID] = ParcelData({
@@ -207,7 +199,47 @@ contract IPB {
         return _balanceOf[a];
     }
 
-    function tokenURI(uint256 /*tokenId*/) external pure returns (string memory) { return ""; }
+    function tokenURI(uint256 tokenId) external view returns (string memory) {
+        if (_ownerOf[tokenId] == address(0)) revert NotMinted();
+
+        ParcelData memory p = parcels[tokenId];
+
+        uint32 width = p.x2 - p.x1;
+        uint32 height = p.y2 - p.y1;
+
+        string memory escapedName = escapeJsonString(p.name);
+        string memory escapedDescription = escapeJsonString(p.description);
+        string memory escapedMediaUrl = escapeJsonString(p.mediaUrl);
+
+        string memory metadataPart = string(abi.encodePacked(
+            '"name": "', escapedName, '",',
+            '"description": "', escapedDescription, '",',
+            '"image": "', escapedMediaUrl, '",'
+        ));
+
+        string memory attributesPart = string(abi.encodePacked(
+            '"attributes": [',
+                '{"trait_type": "Width", "value": ', toString(width), '},',
+                '{"trait_type": "Height", "value": ', toString(height), '},',
+                '{"trait_type": "X1", "value": ', toString(p.x1), '},'
+        ));
+
+        string memory attributesPart2 = string(abi.encodePacked(
+                '{"trait_type": "Y1", "value": ', toString(p.y1), '},',
+                '{"trait_type": "X2", "value": ', toString(p.x2), '},',
+                '{"trait_type": "Y2", "value": ', toString(p.y2), '}',
+            ']'
+        ));
+
+        string memory json = string(abi.encodePacked(
+            '{', metadataPart, attributesPart, attributesPart2, '}'
+        ));
+
+        return string(abi.encodePacked(
+            "data:application/json;base64,",
+            encodeBase64(bytes(json))
+        ));
+    }
 
     function getParcel(uint256 tokenId) external view returns (
         address owner_, uint32 x1, uint32 y1, uint32 x2, uint32 y2, uint8 state,
@@ -223,7 +255,7 @@ contract IPB {
     }
 
     // ========= Single entrypoint for all state-changing actions =========
-    function exec(uint8 op, bytes calldata data) external nonReentrant notPaused(op) returns (bytes memory) {
+    function exec(uint8 op, bytes calldata data) external payable nonReentrant notPaused(op) onlyEOA returns (bytes memory) {
         if (op == 1) { _subdivideParcel(abi.decode(data, (uint256)));
         } else if (op == 3) { (uint256 tokenId, uint120 price, uint64 duration, uint256 deadline) = abi.decode(data, (uint256, uint120, uint64, uint256)); _list(tokenId, price, duration, deadline);
         } else if (op == 4) { _cancelListing(abi.decode(data, (uint256)));
@@ -241,7 +273,47 @@ contract IPB {
         } else if (op == 15) { _withdrawCredits(abi.decode(data, (uint256)));
         } else if (op == 21) { (uint256 a, uint256 b, uint256 c, uint256 d) = abi.decode(data, (uint256, uint256, uint256, uint256)); _mergeParcels(a,b,c,d);
         } else { revert InvalidParam(); }
-        return "";
+        // return "";
+    }
+
+    // ========= Admin: fee recipient =========
+    function setFeeRecipient(address newRecipient) external onlyAdmin {
+        if (newRecipient == address(0)) revert ZeroAddress();
+        if (!_isEOA(newRecipient)) revert RecipientMustBeEOA();
+        address old = feeRecipient;
+        if (newRecipient == old) return;
+        // migrate any existing credits to avoid trapping funds due to onlyEOA gating
+        uint256 bal = credits[old];
+        feeRecipient = newRecipient;
+        if (bal > 0) {
+            credits[old] = 0;
+            credits[newRecipient] += bal;
+        }
+        emit FeeRecipientUpdated(old, newRecipient);
+    }
+
+    function setFees(uint16 _saleFeeBps, uint16 _rentFeeBps, uint256 _subdivideFeeNative, uint256 _mergeFeeNative) external onlyAdmin {
+        saleFeeBps = _saleFeeBps;
+        rentFeeBps = _rentFeeBps;
+        subdivideFeeNative = _subdivideFeeNative;
+        mergeFeeNative = _mergeFeeNative;
+        emit FeesUpdated(_saleFeeBps, _rentFeeBps, _subdivideFeeNative, _mergeFeeNative);
+    }
+
+    function setMinFee(uint256 _minFeeNative) external onlyAdmin {
+        minFeeNative = _minFeeNative;
+        emit MinFeeUpdated(_minFeeNative);
+    }
+
+    function setDurations(uint64 _maxListDuration, uint64 _maxRentDays) external onlyAdmin {
+        maxListDuration = _maxListDuration;
+        maxRentDays = _maxRentDays;
+        emit DurationsUpdated(_maxListDuration, _maxRentDays);
+    }
+
+    function setPaused(bool _paused) external onlyAdmin {
+        paused = _paused;
+        emit Paused(_paused);
     }
 
     /**
@@ -256,17 +328,6 @@ contract IPB {
         admin = newAdmin;
     }
 
-    /**
-     * @notice Pauses or unpauses the contract
-     * @dev Can only be called by admin. When paused, only cleanup operations are allowed.
-     * @param _paused True to pause, false to unpause
-     */
-    function setPaused(bool _paused) external onlyAdmin {
-        paused = _paused;
-        emit Paused(_paused);
-    }
-
-
     // ========= Subdivision: single atomic function with CEI pattern =========
 
     function _subdivideParcel(uint256 tokenId) internal withLock(tokenId, 1) {
@@ -279,15 +340,20 @@ contract IPB {
         // Perform all validation upfront
         (address o, uint32 x1, uint32 y1, uint32 x2, uint32 y2, uint32 w) = _precheckSubdivide(tokenId);
         if (o != msg.sender) revert NotOwner();
-        
+
+        // Take payment before state changes
+        uint256 fee = subdivideFeeNative;
+        if (fee > 0) {
+            _takeNative(fee);
+        }
+
         // ================= EFFECTS =================
         // Update all state atomically before external calls
-        
+
         // Clear any lingering bids (expired AND active) before burning the token.
         _refundAndClearAllBids(tokenId);
-        
+
         // Credit the fee recipient directly
-        uint256 fee = subdivideFeePOL;
         if (fee > 0) {
             credits[feeRecipient] += fee;
         }
@@ -311,12 +377,9 @@ contract IPB {
         
         // Emit the event after state changes
         emit Subdivided(tokenId, firstNewId, firstNewId + 1, firstNewId + 2, firstNewId + 3);
-        
+
         // ================= INTERACTIONS =================
-        // External POL transfer happens last
-        if (fee > 0) {
-            _pullPOL(msg.sender, fee);
-        }
+        // External POL transfer already taken via _takeNative above
     }
 
     // ========= Merge: single atomic function with CEI pattern =========
@@ -336,50 +399,53 @@ contract IPB {
         // Validate merge preconditions (ownership, geometry, state)
         (address o, uint32 minX, uint32 minY, uint32 w) = _precheckMerge(ids);
         if (o != msg.sender) revert NotOwner();
-        
+
+        // Take payment before state changes
+        uint256 fee = mergeFeeNative;
+        if (fee > 0) {
+            _takeNative(fee);
+        }
+
         // ================= EFFECTS =================
         // Update all state atomically before external calls
-        
+
         // Clear any pending bids on the parcels
         for (uint256 i = 0; i < 4; i++) {
             _refundAndClearAllBids(ids[i]);
         }
-        
+
         // Mark parcels as merged and burn them
         for (uint256 i = 0; i < 4; i++) {
             parcels[ids[i]].state = uint8(State.INACTIVE_MERGED);
             parcels[ids[i]].lastUpdated = uint64(block.timestamp);
             _burn(ids[i]);
         }
-        
+
         // Mint new parent parcel
         if (nextTokenId == type(uint256).max) revert TokenIdOverflow();
         uint256 parentId = nextTokenId++;
         _mint(o, parentId);
         parcels[parentId] = _newParcel(minX, minY, minX + (w << 1), minY + (w << 1));
-        
+
         // Credit fee to recipient (no pending state needed)
-        uint256 fee = mergeFeePOL;
         if (fee > 0) {
             credits[feeRecipient] += fee;
         }
-        
+
         // Emit event after state changes
         emit Merged(parentId, a, b, c, d);
-        
+
         // ================= INTERACTIONS =================
-        // External POL transfer happens last
-        if (fee > 0) {
-            _pullPOL(msg.sender, fee);
-        }
+        // External POL transfer already taken via _takeNative above
     }
 
     // ========= Marketplace =========
     function _list(uint256 tokenId, uint120 price, uint64 duration, uint256 deadline) internal withLock(tokenId, 3) {
+        _ensureNoValue();
         if (block.timestamp > deadline) revert TransactionExpired();
         if (duration == 0 || duration > maxListDuration) revert InvalidParam();
 
-        if (price == 0 || price > MAX_PRICE_POL) revert PriceTooHigh();
+        if (price == 0 || price > MAX_PRICE_NATIVE) revert PriceTooHigh();
         address o = ownerOf(tokenId);
         if (o != msg.sender) revert NotOwner();
         ParcelData storage p = parcels[tokenId];
@@ -394,6 +460,7 @@ contract IPB {
     }
 
     function _cancelListing(uint256 tokenId) internal {
+        _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         address o = ownerOf(tokenId);
         bool expired = p.listExpiry != 0 && p.listExpiry <= block.timestamp;
@@ -419,21 +486,23 @@ contract IPB {
         uint256 price = uint256(p.listPrice);
     
         _refundAndClearAllBids(tokenId);
-            
+
         uint256 fee = _calculateFinalFee(price, saleFeeBps);
-    
+
+        // Take payment before state changes
+        _takeNative(price);
+
         uint256 toSeller = price - fee;
         credits[seller] += toSeller;
         if (fee > 0) credits[feeRecipient] += fee;
-            
+
         p.state = uint8(State.ACTIVE_AVAILABLE);
         p.listPrice = 0;
         p.listExpiry = 0;
         p.lastUpdated = uint64(block.timestamp);
-            
+
         _transfer(seller, buyer, tokenId);
         emit Purchased(tokenId, seller, buyer, price, fee);
-        _pullPOL(buyer, price);
     }
 
 
@@ -442,7 +511,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (ownerOf(tokenId) == msg.sender) revert Unauthorized();
 
         _clearIfExpiredListing(tokenId);
-        if (amount == 0 || amount > MAX_PRICE_POL) revert PriceTooHigh();
+        if (amount == 0 || amount > MAX_PRICE_NATIVE) revert PriceTooHigh();
         if (expiry <= block.timestamp + 60) revert InvalidParam();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
@@ -453,16 +522,21 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
                 uint256 minNext = (uint256(cur.amount) * 105) / 100;
                 if (amount < minNext) revert OfferTooLow();
             }
+            // remove previous offer from escrow totals before overwriting
+            totalOffersEscrowed -= uint256(cur.amount);
             _releaseEscrowToCredits(cur.buyer, cur.amount);
         }
-        
-        _pullPOL(msg.sender, uint256(amount));
-        
+
+        _takeNative(uint256(amount));
+
         offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
+        // add new offer to escrow totals
+        totalOffersEscrowed += uint256(amount);
         emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
     }
 
     function _cancelOffer(uint256 tokenId) internal {
+        _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE) && p.state != uint8(State.ACTIVE_LISTED)) revert InvalidState();
 
@@ -474,12 +548,15 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             if (msg.sender != o) revert Unauthorized();
         }
         uint128 amt = cur.amount;
+        // remove from escrow totals
+        totalOffersEscrowed -= uint256(amt);
         delete offers[tokenId];
         _releaseEscrowToCredits(b, amt);
         emit OfferCancelled(tokenId, b, amt);
     }
 
     function _acceptOffer(uint256 tokenId, uint256 deadline) internal withLock(tokenId, 8) {
+        _ensureNoValue();
         if (block.timestamp > deadline) revert TransactionExpired();
         address seller = ownerOf(tokenId);
         if (seller != msg.sender) revert NotOwner();
@@ -509,7 +586,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         credits[seller] += toSeller;
         if (fee > 0) credits[feeRecipient] += fee;
         address buyer = cur.buyer;
-
+        // remove from escrow totals
+        totalOffersEscrowed -= amount;
         delete offers[tokenId];
         _refundAndClearRentProposal(tokenId);
 
@@ -537,7 +615,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
         uint256 total = uint256(dailyRate) * uint256(daysCount);
-        if (total > MAX_PRICE_POL) revert PriceTooHigh();
+        if (total == 0) revert InvalidParam();
+        if (total > MAX_PRICE_NATIVE) revert PriceTooHigh();
         
         RentProposal storage rp = rentProposals[tokenId];
         
@@ -550,17 +629,20 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             }
             
             // ALWAYS refund the previous proposer (active or expired) before overwriting
+            totalRentEscrowed -= uint256(rp.totalAmount);
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
-        _pullPOL(msg.sender, total);
+        _takeNative(total);
         rentProposals[tokenId] = RentProposal({
             proposer: msg.sender, totalAmount: uint128(total),
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
         });
+        totalRentEscrowed += uint256(total);
         emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
     }
 
     function _cancelRentProposal(uint256 tokenId) internal {
+        _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE) && p.state != uint8(State.ACTIVE_LISTED)) revert InvalidState();
 
@@ -572,12 +654,14 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             if (msg.sender != o) revert Unauthorized();
         }
         uint128 amt = rp.totalAmount;
+        totalRentEscrowed -= uint256(amt);
         delete rentProposals[tokenId];
         _releaseEscrowToCredits(pr, amt);
         emit RentCancelled(tokenId, pr, amt);
     }
 
     function _acceptRentProposal(uint256 tokenId, uint256 deadline) internal withLock(tokenId, 11) {
+        _ensureNoValue();
         if (block.timestamp > deadline) revert TransactionExpired();
         address o = ownerOf(tokenId);
         if (o != msg.sender) revert NotOwner();
@@ -594,6 +678,13 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             revert RentExpired();
         }
 
+        // ADD THIS BLOCK
+        uint256 finalExpiry = block.timestamp + (uint256(rp.daysCount) * 1 days);
+        if (finalExpiry > type(uint64).max) {
+            revert InvalidParam();
+        }
+        // END ADDITION
+
         uint256 total = uint256(rp.totalAmount);
         uint256 fee = _calculateFinalFee(total, rentFeeBps);
 
@@ -607,12 +698,14 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         p.rentalExpiry = uint64(block.timestamp + (uint256(rp.daysCount) * 1 days));
         p.lastUpdated = uint64(block.timestamp);
         address tenant = rp.proposer;
+        totalRentEscrowed -= total;
         delete rentProposals[tokenId];
-        
+
         emit RentAccepted(tokenId, o, tenant, total, p.rentalExpiry, fee);
     }
 
     function _endRental(uint256 tokenId) internal {
+        _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_RENTED)) revert InvalidState();
 
@@ -640,6 +733,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         string memory name_,
         string memory desc_
     ) internal {
+        _ensureNoValue();
         if (bytes(url_).length > 256) revert InvalidParam();
         if (bytes(media_).length > 256) revert InvalidParam();
         if (bytes(name_).length > 128) revert InvalidParam();
@@ -666,6 +760,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
 
     function _withdrawCredits(uint256 amount) internal {
+        _ensureNoValue();
         uint256 bal = credits[msg.sender];
         if (amount == 0) amount = bal;
         if (amount == 0 || amount > bal) revert InvalidParam();
@@ -673,16 +768,13 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         credits[msg.sender] = bal - amount;
         emit CreditsWithdrawn(msg.sender, amount);
 
-        bool success = _pushPOL(msg.sender, amount);
+        bool success = _pushNative(msg.sender, amount);
 
         if (!success) {
-            revert POL_TransferFail();
+            revert NativeTransferFail();
         }
     }
-
-
-
-    // ========= ERC721 transfer/approval blockers =========
+ // ========= ERC721 transfer/approval blockers =========
     function transferFrom(address, address, uint256) external pure { revert TransfersDisabled(); }
     function safeTransferFrom(address, address, uint256) external pure { revert TransfersDisabled(); }
     function safeTransferFrom(address, address, uint256, bytes calldata) external pure { revert TransfersDisabled(); }
@@ -690,9 +782,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     function setApprovalForAll(address, bool) external pure { revert TransfersDisabled(); }
     function getApproved(uint256) external pure returns (address) { return address(0); }
     function isApprovedForAll(address, address) external pure returns (bool) { return false; }
-
     // ========= Internals / Helpers =========
-
     /**
      * @notice Moves funds from a temporary escrow (Offer/Rent) to a user's withdrawable credits.
      * @dev This is a core accounting primitive. It signifies the end of a conditional hold on funds,
@@ -737,6 +827,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         Offer storage o = offers[tokenId];
         if (o.buyer != address(0)) {
             uint128 amount = o.amount; address buyer = o.buyer;
+            totalOffersEscrowed -= uint256(amount);
             delete offers[tokenId];
             _releaseEscrowToCredits(buyer, amount);
             emit OfferCancelled(tokenId, buyer, amount);
@@ -747,6 +838,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         RentProposal storage rp = rentProposals[tokenId];
         if (rp.proposer != address(0)) {
             uint128 totalAmount = rp.totalAmount; address proposer = rp.proposer;
+            totalRentEscrowed -= uint256(totalAmount);
             delete rentProposals[tokenId];
             _releaseEscrowToCredits(proposer, totalAmount);
             emit RentCancelled(tokenId, proposer, totalAmount);
@@ -758,15 +850,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         _refundAndClearRentProposal(tokenId);
     }
 
-    function _hasActiveBids(uint256 tokenId) internal view returns (bool) {
-        bool hasOffer = offers[tokenId].buyer != address(0) && offers[tokenId].expiry > block.timestamp;
-        bool hasRentProposal = rentProposals[tokenId].proposer != address(0) && rentProposals[tokenId].expiry > block.timestamp;
-        return hasOffer || hasRentProposal;
-    }
+
 
     function _calculateFinalFee(uint256 amount, uint16 bps) internal view returns (uint256) {
         uint256 calculatedFee = (amount * bps) / 10_000;
-        uint256 fee = calculatedFee > minFeePOL ? calculatedFee : minFeePOL;
+        uint256 fee = calculatedFee > minFeeNative ? calculatedFee : minFeeNative;
         if (fee > amount) {
             fee = amount;
         }
@@ -907,53 +995,138 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         w = w0;
     }
 
-    function _pullPOL(address from, uint256 amount) internal {
-        if (amount == 0) return;
-
-        // 1. Get the contract's POL balance before the transfer.
-        uint256 balanceBefore = IERC20(POL).balanceOf(address(this));
-
-        // 2. Execute the transfer.
-        bool ok = IERC20(POL).transferFrom(from, address(this), amount);
-        if (!ok) revert POL_TransferFail();
-
-        // 3. Get the balance after the transfer.
-        uint256 balanceAfter = IERC20(POL).balanceOf(address(this));
-
-        // 4. Verify that the amount requested was actually received.
-        if (balanceAfter - balanceBefore != amount) {
-            revert POL_TransferInconsistency();
-        }
+    // ========= Native POL Helper Functions =========
+    function _ensureNoValue() internal view {
+        if (msg.value != 0) revert InvalidValue();
     }
 
-    function _pushPOL(address to, uint256 amount) internal returns (bool) {
+    function _takeNative(uint256 amount) internal {
+        if (msg.value != amount) revert InvalidValue();
+    }
+
+    function _pushNative(address to, uint256 amount) internal returns (bool) {
         if (amount == 0) return true;
-
-        // 1. Record the contract's balance BEFORE the transfer.
-        uint256 balanceBefore = IERC20(POL).balanceOf(address(this));
-
-        // Defensively ensure the contract has enough funds to send.
-        if (balanceBefore < amount) {
-            return false;
-        }
-
-        // 2. Execute the transfer.
-        bool success = IERC20(POL).transfer(to, amount);
-
-        // 3. Record the contract's balance AFTER the transfer.
-        uint256 balanceAfter = IERC20(POL).balanceOf(address(this));
-
-        // 4. Validate BOTH the return value AND the balance change.
-        // The transaction is only considered successful if the transfer function returned true
-        // AND the contract's balance decreased by the exact amount specified.
-        // TODO: Investigate if delta check is needed for POL token (0x0000000000000000000000000000000000001010),
-        // as it may be trusted or behave differently than standard ERC-20 tokens.
-        if (!success || (balanceBefore - balanceAfter != amount)) {
-            return false;
-        }
-
-        return true;
+        (bool ok,) = to.call{value: amount}("");
+        return ok;
     }
 
+    // Accept forced sends of POL
+    receive() external payable {
+        if (msg.value > 0) {
+            emit ForcedFundsReceived(msg.sender, msg.value);
+        }
+    }
+
+    // ========= View Helpers for Invariant Testing =========
+    function totalEscrowed() external view returns (uint256 offersSum, uint256 rentSum) {
+        return (totalOffersEscrowed, totalRentEscrowed);
+    }
+
+    // ========= Utils =========
+    function _isEOA(address a) internal view returns (bool) {
+        return a.code.length == 0;
+    }
+
+    function toString(uint256 value) internal pure returns (string memory) {
+        if (value == 0) {
+            return "0";
+        }
+        uint256 temp = value;
+        uint256 digits;
+        while (temp != 0) {
+            digits++;
+            temp /= 10;
+        }
+        bytes memory buffer = new bytes(digits);
+        while (value != 0) {
+            digits -= 1;
+            buffer[digits] = bytes1(uint8(48 + uint256(value % 10)));
+            value /= 10;
+        }
+        return string(buffer);
+    }
+
+    function encodeBase64(bytes memory data) internal pure returns (string memory) {
+        if (data.length == 0) return "";
+
+        bytes memory table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        uint256 encodedLen = 4 * ((data.length + 2) / 3);
+        bytes memory result = new bytes(encodedLen);
+
+        uint256 resultIndex = 0;
+        uint256 dataIndex = 0;
+
+        while (dataIndex < data.length) {
+            uint256 a = uint256(uint8(data[dataIndex++]));
+            uint256 b = dataIndex < data.length ? uint256(uint8(data[dataIndex++])) : 0;
+            uint256 c = dataIndex < data.length ? uint256(uint8(data[dataIndex++])) : 0;
+
+            uint256 triple = (a << 16) | (b << 8) | c;
+
+            result[resultIndex++] = table[(triple >> 18) & 0x3F];
+            result[resultIndex++] = table[(triple >> 12) & 0x3F];
+            result[resultIndex++] = table[(triple >> 6) & 0x3F];
+            result[resultIndex++] = table[triple & 0x3F];
+        }
+
+        // Add padding
+        uint256 remainder = data.length % 3;
+        if (remainder == 1) {
+            result[encodedLen - 1] = 0x3d; // '='
+            result[encodedLen - 2] = 0x3d; // '='
+        } else if (remainder == 2) {
+            result[encodedLen - 1] = 0x3d; // '='
+        }
+
+        return string(result);
+    }
+
+    function escapeJsonString(string memory str) internal pure returns (string memory) {
+        bytes memory strBytes = bytes(str);
+        if (strBytes.length == 0) return str;
+
+        uint256 escapeCount = 0;
+        for (uint256 i = 0; i < strBytes.length; i++) {
+            bytes1 char = strBytes[i];
+            if (char == 0x22 || char == 0x5C || char == 0x08 || char == 0x0C || char == 0x0A || char == 0x0D || char == 0x09) {
+                escapeCount++;
+            }
+        }
+
+        if (escapeCount == 0) return str;
+
+        bytes memory escaped = new bytes(strBytes.length + escapeCount);
+        uint256 j = 0;
+
+        for (uint256 i = 0; i < strBytes.length; i++) {
+            bytes1 char = strBytes[i];
+            if (char == 0x22) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x22;
+            } else if (char == 0x5C) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x5C;
+            } else if (char == 0x08) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x62;
+            } else if (char == 0x0C) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x66;
+            } else if (char == 0x0A) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x6E;
+            } else if (char == 0x0D) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x72;
+            } else if (char == 0x09) {
+                escaped[j++] = 0x5C;
+                escaped[j++] = 0x74;
+            } else {
+                escaped[j++] = char;
+            }
+        }
+
+        return string(escaped);
+    }
 
 }
