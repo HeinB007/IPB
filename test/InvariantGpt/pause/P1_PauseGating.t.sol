@@ -43,33 +43,57 @@ contract P1_PauseGating is Test {
 
     /**
      * @notice Invariant P1: Pause Gating
-     * @dev Checks that when paused, only safe operations are allowed to proceed
+     * @dev Checks that pause state changes are properly tracked and enforced
      */
     function invariant_pauseGating() public view {
         bool isPaused = ipb.paused();
 
-        // The invariant is: When paused=true, the notPaused modifier should only allow
-        // operations 4, 7, 10, 12, 15 (safe operations) and block all others
-
-        if (isPaused) {
-            // Verify that pause state tracking is working
-            assertTrue(isPaused, "Contract should correctly track paused state");
-
-            // Note: We validate the actual pause gating through manual tests
-            // since view functions cannot execute state-changing operations.
-            // The core invariant is that pause state is correctly maintained
-            // and the business logic in notPaused modifier enforces restrictions.
-        } else {
-            // When not paused, the system should be fully operational
-            // (all operations allowed, subject to normal business logic)
-            assertFalse(isPaused, "Contract should correctly track unpaused state");
-        }
-
-        // Additional verification: The pause state should be deterministic
-        // (calling paused() multiple times should return the same value)
+        // Verify pause state determinism
         bool pauseCheck1 = ipb.paused();
         bool pauseCheck2 = ipb.paused();
         assertEq(pauseCheck1, pauseCheck2, "Pause state should be deterministic");
+
+        // Verify Handler's pause state tracking is consistent
+        uint256 pauseChangeCount = handler.getPauseStateChangeCount();
+
+        // If we have pause state changes, verify they are logical
+        if (pauseChangeCount > 0) {
+            Handler.PauseStateChange memory lastChange = handler.getPauseStateChange(pauseChangeCount - 1);
+
+            // Current pause state should match the last recorded change
+            assertEq(
+                isPaused, lastChange.nowPaused,
+                "Current pause state should match last tracked change"
+            );
+
+            // Verify state changes are alternating (paused -> unpaused -> paused, etc.)
+            for (uint256 i = 1; i < pauseChangeCount; i++) {
+                Handler.PauseStateChange memory prevChange = handler.getPauseStateChange(i - 1);
+                Handler.PauseStateChange memory currChange = handler.getPauseStateChange(i);
+
+                assertEq(
+                    prevChange.nowPaused, currChange.wasPaused,
+                    string(abi.encodePacked(
+                        "P1 violated: Pause state transition ", vm.toString(i),
+                        " is inconsistent: prev.nowPaused=", prevChange.nowPaused ? "true" : "false",
+                        " != curr.wasPaused=", currChange.wasPaused ? "true" : "false"
+                    ))
+                );
+
+                assertTrue(
+                    prevChange.nowPaused != currChange.nowPaused,
+                    string(abi.encodePacked(
+                        "P1 violated: Pause state change ", vm.toString(i),
+                        " should actually change state, but both are ",
+                        currChange.nowPaused ? "true" : "false"
+                    ))
+                );
+            }
+        }
+
+        // The actual operation gating is tested by Handler.testOperationWhilePaused()
+        // which attempts forbidden operations when paused and verifies they revert.
+        // This invariant focuses on state consistency and change tracking.
     }
 
     /**

@@ -63,6 +63,35 @@ contract Handler is Test {
     SubdivideData[] public subdivideEvents;
     MergeData[] public mergeEvents;
 
+    // Additional tracking for new invariants
+
+    // T1: LastUpdated monotonic tracking
+    mapping(uint256 => uint64) public lastUpdatedCache;
+
+    // A4: Credits tracking (shadow accounting)
+    mapping(address => uint256) public shadowCredits;
+
+    // E3: Event-to-state postcondition tracking
+    struct TransactionContext {
+        uint256[] touchedTokenIds;
+        mapping(uint256 => uint64) preLastUpdated;
+        mapping(uint256 => uint8) preState;
+        mapping(uint256 => address) preOwner;
+        bool hasEvents;
+    }
+
+    TransactionContext public currentTx;
+
+    // P2: Pause safety floor tracking
+    struct PausedOperationAttempt {
+        uint8 opCode;
+        bool shouldRevert;
+        bool didRevert;
+        uint256 timestamp;
+    }
+
+    PausedOperationAttempt[] public pausedOperationAttempts;
+
     // Operation counters for debugging
     uint256 public totalCalls;
     uint256 public successfulCalls;
@@ -99,6 +128,9 @@ contract Handler is Test {
 
         // Setup POL balances
         _setupPOL();
+
+        // Initialize shadow credits to match actual credits
+        _initializeShadowCredits();
     }
 
     function _setupPOL() internal {
@@ -612,6 +644,16 @@ contract Handler is Test {
         return mergeEvents.length;
     }
 
+    function getSubdivideEvent(uint256 index) external view returns (SubdivideData memory) {
+        require(index < subdivideEvents.length, "Index out of bounds");
+        return subdivideEvents[index];
+    }
+
+    function getMergeEvent(uint256 index) external view returns (MergeData memory) {
+        require(index < mergeEvents.length, "Index out of bounds");
+        return mergeEvents[index];
+    }
+
     function getStatistics() external view returns (
         uint256 totalCallsCount,
         uint256 successfulCallsCount,
@@ -626,5 +668,370 @@ contract Handler is Test {
             allUsers.length,
             creditHolders.length
         );
+    }
+
+    // ========= Pause Testing Functionality =========
+
+    struct PauseStateChange {
+        bool wasPaused;
+        bool nowPaused;
+        uint256 timestamp;
+        uint256 callIndex;
+    }
+
+    PauseStateChange[] public pauseStateChanges;
+    uint256 public pauseOperationCount;
+
+    function randomlyChangePauseState(uint256 seed) public {
+        totalCalls++;
+
+        // 5% chance to change pause state during fuzzing
+        if (seed % 20 != 0) return;
+
+        bool currentlyPaused = ipb.paused();
+        bool newPauseState = !currentlyPaused;
+
+        // Only admin can change pause state
+        vm.prank(alice); // alice is the admin
+        ipb.setPaused(newPauseState);
+
+        // Track the state change
+        pauseStateChanges.push(PauseStateChange({
+            wasPaused: currentlyPaused,
+            nowPaused: newPauseState,
+            timestamp: block.timestamp,
+            callIndex: totalCalls
+        }));
+
+        pauseOperationCount++;
+    }
+
+    function testOperationWhilePaused(uint256 operationSeed, uint256 userSeed) public {
+        totalCalls++;
+
+        // Only test when paused
+        if (!ipb.paused()) return;
+
+        if (activeTokenIds.length == 0) return;
+
+        uint256 tokenId = _getRandomActiveToken(operationSeed);
+        address user = _getRandomUser(userSeed);
+
+        // Test a forbidden operation (subdivide = op 1)
+        uint256 fee = ipb.subdivideFeeNative();
+
+        vm.prank(user);
+        vm.deal(user, user.balance + fee);
+        bytes memory data = abi.encode(tokenId);
+
+        // This should revert when paused (subdivide is forbidden)
+        try ipb.exec{value: fee}(1, data) {
+            // If this succeeds when paused, it's a violation
+            assertTrue(false, "Forbidden operation succeeded while paused");
+        } catch {
+            // Expected to revert when paused - this is correct behavior
+        }
+    }
+
+    function getPauseStateChangeCount() external view returns (uint256) {
+        return pauseStateChanges.length;
+    }
+
+    function getPauseStateChange(uint256 index) external view returns (PauseStateChange memory) {
+        require(index < pauseStateChanges.length, "Index out of bounds");
+        return pauseStateChanges[index];
+    }
+
+    // ========= Additional Helper Functions for New Invariants =========
+
+    function _initializeShadowCredits() internal {
+        // Initialize shadow credits to match actual contract credits
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            address user = allUsers[i];
+            shadowCredits[user] = ipb.credits(user);
+        }
+    }
+
+    function _cacheLastUpdated(uint256 tokenId) internal {
+        try ipb.getParcel(tokenId) returns (
+            address, uint32, uint32, uint32, uint32, uint8,
+            address, uint64, uint64 lastUpdated, uint120, uint64,
+            string memory, string memory, string memory, string memory
+        ) {
+            lastUpdatedCache[tokenId] = lastUpdated;
+        } catch {
+            // Token doesn't exist, cache 0
+            lastUpdatedCache[tokenId] = 0;
+        }
+    }
+
+    function _updateShadowCredits(address user, uint256 amount, bool isIncrease) internal {
+        if (isIncrease) {
+            shadowCredits[user] += amount;
+        } else {
+            require(shadowCredits[user] >= amount, "Shadow credits underflow");
+            shadowCredits[user] -= amount;
+        }
+    }
+
+    function _recordPausedOperationAttempt(uint8 opCode, bool shouldRevert, bool didRevert) internal {
+        pausedOperationAttempts.push(PausedOperationAttempt({
+            opCode: opCode,
+            shouldRevert: shouldRevert,
+            didRevert: didRevert,
+            timestamp: block.timestamp
+        }));
+    }
+
+    // Getter functions for new invariant tests
+    function getPausedOperationAttemptCount() external view returns (uint256) {
+        return pausedOperationAttempts.length;
+    }
+
+    function getPausedOperationAttempt(uint256 index) external view returns (PausedOperationAttempt memory) {
+        require(index < pausedOperationAttempts.length, "Index out of bounds");
+        return pausedOperationAttempts[index];
+    }
+
+    function getShadowCredits(address user) external view returns (uint256) {
+        return shadowCredits[user];
+    }
+
+    function getLastUpdatedCache(uint256 tokenId) external view returns (uint64) {
+        return lastUpdatedCache[tokenId];
+    }
+
+    function getAllUsersCount() external view returns (uint256) {
+        return allUsers.length;
+    }
+
+    function getAllUsers(uint256 index) external view returns (address) {
+        require(index < allUsers.length, "Index out of bounds");
+        return allUsers[index];
+    }
+
+    function getMaxTokenId() external view returns (uint256) {
+        return lastMaxTokenId;
+    }
+
+    function getActiveTokenCount() external view returns (uint256) {
+        return activeTokenIds.length;
+    }
+
+    function getActiveToken(uint256 index) external view returns (uint256) {
+        require(index < activeTokenIds.length, "Index out of bounds");
+        return activeTokenIds[index];
+    }
+
+    // ========= Property Test Helper Functions =========
+
+    /**
+     * @notice Safe time manipulation for property tests
+     * @param timeAmount Amount of time to warp (in seconds)
+     * @param forward Whether to warp forward (true) or backward (false)
+     */
+    function warpTime(uint256 timeAmount, bool forward) external {
+        if (forward) {
+            vm.warp(block.timestamp + timeAmount);
+        } else {
+            // Backward warp - limited to reasonable bounds
+            if (block.timestamp > timeAmount) {
+                vm.warp(block.timestamp - timeAmount);
+            }
+        }
+    }
+
+    /**
+     * @notice Set random admin configuration for property testing
+     * @param seed Random seed for configuration values
+     */
+    function setRandomAdminConfig(uint256 seed) external {
+        // Extract different parts of seed for different configs
+        uint16 saleFeeBps = uint16(bound(seed & 0xFFFF, 0, 10000));
+        uint16 rentFeeBps = uint16(bound((seed >> 16) & 0xFFFF, 0, 10000));
+        uint256 minFee = bound((seed >> 32) & 0xFFFFFFFF, 0, ipb.MAX_PRICE_NATIVE() / 100);
+        uint256 subdivideFee = bound((seed >> 64) & 0xFFFFFFFF, 1e18, ipb.MAX_PRICE_NATIVE() / 10);
+        uint256 mergeFee = bound((seed >> 96) & 0xFFFFFFFF, 1e18, ipb.MAX_PRICE_NATIVE() / 10);
+        uint64 maxListDuration = uint64(bound((seed >> 128) & 0xFFFF, 3600, 365 * 24 * 3600));
+        uint64 maxRentDays = uint64(bound((seed >> 144) & 0xFFFF, 1, 365));
+
+        vm.prank(alice);
+        ipb.setFees(saleFeeBps, rentFeeBps, subdivideFee, mergeFee);
+
+        vm.prank(alice);
+        ipb.setMinFee(minFee);
+
+        vm.prank(alice);
+        ipb.setDurations(maxListDuration, maxRentDays);
+    }
+
+    /**
+     * @notice Force send funds directly to contract for property testing
+     * @param amount Amount of POL to force send
+     */
+    function forceSendFunds(uint256 amount) external {
+        if (amount > 0 && amount <= 100e18) { // Reasonable limits
+            // Create temporary contract to force send funds
+            ForceFundSender sender = new ForceFundSender{value: amount}();
+            sender.forceSend(payable(address(ipb)));
+        }
+    }
+
+    /**
+     * @notice Attempt outbid scenario for property testing
+     * @param tokenId Token to bid on
+     * @param currentAmount Current offer/proposal amount
+     * @param newAmount New bid amount
+     * @param isRental Whether this is for rental proposal (true) or offer (false)
+     * @return success Whether the outbid attempt succeeded
+     */
+    function attemptOutbid(uint256 tokenId, uint256 currentAmount, uint256 newAmount, bool isRental) external returns (bool success) {
+        address bidder = _getRandomUser(newAmount); // Use amount as seed for user selection
+
+        vm.deal(bidder, bidder.balance + newAmount);
+        vm.prank(bidder);
+
+        if (isRental) {
+            // Rental proposal outbid
+            uint64 daysCount = 10; // Fixed for simplicity
+            uint128 dailyRate = uint128(newAmount / daysCount);
+            try ipb.exec{value: newAmount}(9, abi.encode(tokenId, dailyRate, daysCount, block.timestamp + 3600, block.timestamp + 300)) {
+                success = true;
+            } catch {
+                success = false;
+            }
+        } else {
+            // Offer outbid
+            try ipb.exec{value: newAmount}(6, abi.encode(tokenId, newAmount, block.timestamp + 3600, block.timestamp + 300)) {
+                success = true;
+            } catch {
+                success = false;
+            }
+        }
+    }
+
+    /**
+     * @notice Test withdrawal attempt for property testing
+     * @param user User to attempt withdrawal for
+     * @return success Whether withdrawal succeeded
+     * @return creditsBefore Credits before withdrawal
+     * @return creditsAfter Credits after withdrawal
+     */
+    function testWithdrawal(address user) external returns (bool success, uint256 creditsBefore, uint256 creditsAfter) {
+        creditsBefore = ipb.credits(user);
+
+        if (creditsBefore > 0) {
+            vm.prank(user);
+            try ipb.exec(15, abi.encode()) {
+                success = true;
+                creditsAfter = ipb.credits(user);
+            } catch {
+                success = false;
+                creditsAfter = creditsBefore;
+            }
+        } else {
+            success = false;
+            creditsAfter = 0;
+        }
+    }
+
+    /**
+     * @notice Create test scenario with marketplace activity
+     * @param seed Random seed for scenario generation
+     */
+    function createMarketplaceTestScenario(uint256 seed) external {
+        // Ensure we have tokens
+        if (activeTokenIds.length == 0) {
+            vm.prank(alice);
+            vm.deal(alice, alice.balance + ipb.subdivideFeeNative());
+            try ipb.exec{value: ipb.subdivideFeeNative()}(1, abi.encode(1)) {} catch {}
+        }
+
+        if (activeTokenIds.length > 0) {
+            uint256 tokenId = activeTokenIds[seed % activeTokenIds.length];
+            uint256 scenario = seed % 4;
+
+            if (scenario == 0) {
+                // Create listing
+                vm.prank(alice);
+                try ipb.exec(3, abi.encode(tokenId, 5e18, 86400, block.timestamp + 300)) {} catch {}
+            } else if (scenario == 1) {
+                // Create offer
+                address bidder = _getRandomUser(seed);
+                vm.prank(bidder);
+                vm.deal(bidder, bidder.balance + 3e18);
+                try ipb.exec{value: 3e18}(6, abi.encode(tokenId, 3e18, block.timestamp + 3600, block.timestamp + 300)) {} catch {}
+            } else if (scenario == 2) {
+                // Create rental proposal
+                address proposer = _getRandomUser(seed);
+                vm.prank(proposer);
+                vm.deal(proposer, proposer.balance + 10e18);
+                try ipb.exec{value: 10e18}(9, abi.encode(tokenId, 1e18, 10, block.timestamp + 3600, block.timestamp + 300)) {} catch {}
+            } else if (scenario == 3) {
+                // Subdivide for more tokens
+                vm.prank(alice);
+                vm.deal(alice, alice.balance + ipb.subdivideFeeNative());
+                try ipb.exec{value: ipb.subdivideFeeNative()}(1, abi.encode(tokenId)) {} catch {}
+            }
+        }
+    }
+
+    /**
+     * @notice Get comprehensive system state for property test analysis
+     */
+    function getSystemState() external view returns (
+        uint256 contractBalance,
+        uint256 totalOffers,
+        uint256 totalRentProposals,
+        uint256 totalActiveTokens,
+        uint256 totalCreditsOwed,
+        bool isPaused
+    ) {
+        contractBalance = address(ipb).balance;
+        (totalOffers, totalRentProposals) = ipb.totalEscrowed();
+        totalActiveTokens = activeTokenIds.length;
+        isPaused = ipb.paused();
+
+        // Calculate total credits owed
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            totalCreditsOwed += ipb.credits(allUsers[i]);
+        }
+    }
+
+    /**
+     * @notice Validate solvency for property tests
+     * @return isSolvent Whether contract is solvent
+     * @return surplus Amount of surplus (if solvent)
+     * @return deficit Amount of deficit (if insolvent)
+     */
+    function validateSolvency() external view returns (bool isSolvent, uint256 surplus, uint256 deficit) {
+        uint256 contractBalance = address(ipb).balance;
+        (uint256 totalOffers, uint256 totalRentProposals) = ipb.totalEscrowed();
+
+        uint256 totalCreditsOwed = 0;
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            totalCreditsOwed += ipb.credits(allUsers[i]);
+        }
+
+        uint256 totalLiabilities = totalOffers + totalRentProposals + totalCreditsOwed;
+
+        if (contractBalance >= totalLiabilities) {
+            isSolvent = true;
+            surplus = contractBalance - totalLiabilities;
+        } else {
+            isSolvent = false;
+            deficit = totalLiabilities - contractBalance;
+        }
+    }
+}
+
+/**
+ * @notice Helper contract for forcing funds via selfdestruct
+ */
+contract ForceFundSender {
+    constructor() payable {}
+
+    function forceSend(address payable target) external {
+        selfdestruct(target);
     }
 }
