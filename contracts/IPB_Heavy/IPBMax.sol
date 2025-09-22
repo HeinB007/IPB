@@ -82,7 +82,9 @@ contract IPB {
     // ========= Constants / Config =========
     uint256 public constant MAX_COORD = 8192;
     uint256 public constant GENESIS_TOKEN_ID = 1;
-    uint256 public constant MAX_PRICE_NATIVE = 1_000_000e18;
+    uint256 public constant MAX_PRICE_NATIVE = 1_000_000e18; // 1 Million POL
+    uint256 public constant MAX_NUM_PARCELS = 1048576;  // (8192 / 8) ^ 2
+    uint32 public constant MIN_PARCEL_SIZE = 8;  // Smallest square side length
     // POL is now native currency, no address constant needed
     address public feeRecipient;
     uint16  public saleFeeBps;
@@ -942,7 +944,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         _validateCoords(p.x1, p.y1, p.x2, p.y2);
         x1 = p.x1; y1 = p.y1; x2 = p.x2; y2 = p.y2;
         w = x2 - x1;
-        _validateSquarePow2Min(w, y2 - y1, 16);
+        _validateSquarePow2Min(w, y2 - y1, MIN_PARCEL_SIZE * 2);
 
         // Call the new, centralized helper function.
         _checkCanonicalAlignment(x1, y1, w);
@@ -967,7 +969,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             if (p.tenant != address(0) || p.rentalExpiry != 0) revert InvalidState();
             _validateCoords(p.x1, p.y1, p.x2, p.y2);
             uint32 wi = p.x2 - p.x1;
-            _validateSquarePow2Min(wi, p.y2 - p.y1, 8);
+            _validateSquarePow2Min(wi, p.y2 - p.y1, MIN_PARCEL_SIZE);
             if (i == 0) w0 = wi; else if (wi != w0) revert InvalidGeometry();
             if (p.x1 < minX) minX = p.x1;
             if (p.y1 < minY) minY = p.y1;
@@ -1017,6 +1019,10 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // Accept forced sends of POL
     receive() external payable {
         if (msg.value > 0) {
+            if (msg.value > 0) {
+            credits[feeRecipient] += msg.value; // Auto-allocate to feeRecipient
+          
+        }
             emit ForcedFundsReceived(msg.sender, msg.value);
         }
     }
@@ -1043,12 +1049,12 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     }
 
     function maxPossibleParcels() external pure returns (uint256) {
-        // Maximum if fully subdivided to 8x8 parcels
-        return (MAX_COORD / 8) ** 2;  // 1,048,576
+        // Maximum if fully subdivided to minimum size parcels
+        return MAX_NUM_PARCELS;
     }
 
     function minParcelSize() external pure returns (uint256) {
-        return 8;  // Smallest square side length
+        return uint256(MIN_PARCEL_SIZE);
     }
 
     // ========= Utils =========
