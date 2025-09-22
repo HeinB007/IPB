@@ -128,6 +128,7 @@ contract IPB {
 
     // ========= Token ID counter =========
     uint256 public nextTokenId;
+    uint256 public totalBurned;
 
     // ========= Unified Concurrency Locks =========
     struct AssetLock {
@@ -275,7 +276,7 @@ contract IPB {
         } else if (op == 15) { _withdrawCredits(abi.decode(data, (uint256)));
         } else if (op == 21) { (uint256 a, uint256 b, uint256 c, uint256 d) = abi.decode(data, (uint256, uint256, uint256, uint256)); _mergeParcels(a,b,c,d);
         } else { revert InvalidParam(); }
-        // return "";
+        return "";
     }
 
     // ========= Admin: fee recipient =========
@@ -887,6 +888,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (o == address(0)) revert InvalidParam();
         _balanceOf[o] -= 1;
         _ownerOf[tokenId] = address(0);
+        totalBurned += 1;
         emit Transfer(o, address(0), tokenId);
     }
 
@@ -1022,6 +1024,31 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // ========= View Helpers for Invariant Testing =========
     function totalEscrowed() external view returns (uint256 offersSum, uint256 rentSum) {
         return (totalOffersEscrowed, totalRentEscrowed);
+    }
+
+    // ========= ERC165 Interface Detection for Explorer Compatibility =========
+    bytes4 private constant INTERFACE_ID_ERC165 = 0x01ffc9a7;
+    bytes4 private constant INTERFACE_ID_ERC721 = 0x80ac58cd;
+    bytes4 private constant INTERFACE_ID_ERC721_METADATA = 0x5b5e139f;
+
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == INTERFACE_ID_ERC165 ||
+               interfaceId == INTERFACE_ID_ERC721 ||
+               interfaceId == INTERFACE_ID_ERC721_METADATA;
+    }
+
+    // ========= Supply and Metrics for Explorer Display =========
+    function totalSupply() external view returns (uint256) {
+        return nextTokenId - GENESIS_TOKEN_ID - totalBurned;
+    }
+
+    function maxPossibleParcels() external pure returns (uint256) {
+        // Maximum if fully subdivided to 8x8 parcels
+        return (MAX_COORD / 8) ** 2;  // 1,048,576
+    }
+
+    function minParcelSize() external pure returns (uint256) {
+        return 8;  // Smallest square side length
     }
 
     // ========= Utils =========
