@@ -1,4 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BUSL-1.1
+// Change Date: 2029-01-01
+// Additional Use Grant: Non-commercial use permitted
 pragma solidity 0.8.28;
 // Interplanetary Billboard , Designed for Polygon PoS using native POL for gas and payments
 contract IPB {

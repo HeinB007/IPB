@@ -6,3 +6,12 @@
 .fseventsd
 .TemporaryItems
 .VolumeIcon.icns
+
+# Environment files (contain sensitive keys)
+.env*
+!.env.example
+
+# Foundry build artifacts
+out/
+cache/
+build/

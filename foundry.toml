@@ -12,6 +12,7 @@ via_ir = true
 ignore = ["**/Test.sol", "**/console.sol", "**/._*","**/"]
 
 remappings = [
+    "@/ = contracts/",
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
     "forge-std/=lib/forge-std/src/",
@@ -33,3 +34,10 @@ invariant_call_override = false
 invariant_runs = 1024
 invariant_depth = 256
 fuzz_runs = 1024
+
+# Deployment profile for larger contracts
+[profile.deploy]
+optimizer = true
+optimizer_runs = 1
+via_ir = true
+code_size_limit = 32768
