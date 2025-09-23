@@ -82,23 +82,23 @@ contract IPB {
     // ========= Constants / Config =========
     uint256 public constant MAX_COORD = 8192;
     uint256 public constant GENESIS_TOKEN_ID = 1;
-    uint256 public constant MAX_PRICE_NATIVE = 1_000_000e18; // 1 Million POL
-    uint256 public constant MAX_NUM_PARCELS = 1048576;  // (8192 / 8) ^ 2
-    uint32 public constant MIN_PARCEL_SIZE = 8;  // Smallest square side length
-    // POL is now native currency, no address constant needed
-    address public feeRecipient;
-    uint16  public saleFeeBps;
-    uint16  public rentFeeBps;
-    uint256 public mergeFeeNative;
-    uint256 public subdivideFeeNative;
-    uint256 public minFeeNative;
-    uint64  public maxListDuration;
-    uint64  public maxRentDays;
-    bool    public paused;
+    uint256 public constant MAX_PRICE_NATIVE = 5_000_000e18; // 1 Million POL
+    uint256 public constant MAX_NUM_PARCELS = 1048576;      // (8192 / 8) ^ 2
+    uint32 public constant  MIN_PARCEL_SIZE = 8; // Smallest square side length
+    address public feeRecipient;                 // All fees go to this address. Set in constructor.
+    uint16  public saleFeeBps=200;               // Default: 0. Settable by admin.
+    uint16  public rentFeeBps=200; // Default: 0. Settable by admin.
+    uint256 public mergeFeeNative; // Default: 0. Settable by admin.
+    uint256 public subdivideFeeNative; // Default: 0. Settable by admin.
+    uint256 public  minFeeNative = 0.2e18; // 0.2 POL 
+    uint64  public  maxListDuration = 90 days; // Max length of time a parcel can be listed for in days
+    uint64  public maxRentDays= 365; // Max number of days a parcel can be rented for
+    bool    public paused=false; //  Settable by admin.
 
     // ========= ERC721 storage =========
-    mapping(uint256 => address) internal _ownerOf;
-    mapping(address => uint256) internal _balanceOf;
+    mapping(uint256 => address) internal _ownerOf;      //Maps tokenId to owner addresses 
+    mapping(address => uint256) internal _balanceOf;    //Returns how many tokens an address owns
+    
 
     // ========= Parcel state =========
     enum State { NONE, ACTIVE_AVAILABLE, ACTIVE_LISTED, ACTIVE_RENTED, INACTIVE_SUBDIVIDED, INACTIVE_MERGED }
@@ -112,7 +112,8 @@ contract IPB {
         string name;
         string description;
     }
-    mapping(uint256 => ParcelData) internal parcels;
+    mapping(uint256 => ParcelData) internal parcels; //Maps parcelId to parcel data
+
 
 
     // ========= Offers / Rentals =========
@@ -174,10 +175,9 @@ contract IPB {
         if (!_isEOA(_feeRecipient)) revert RecipientMustBeEOA();
         admin = msg.sender;
         feeRecipient = _feeRecipient;
-        minFeeNative = 20e18;
+       
 
-        maxListDuration = 90 days;
-        maxRentDays = 365;
+
 
         _mint(playerOne, GENESIS_TOKEN_ID);
         parcels[GENESIS_TOKEN_ID] = ParcelData({
@@ -336,7 +336,7 @@ contract IPB {
     // ========= Subdivision: single atomic function with CEI pattern =========
 
     function _subdivideParcel(uint256 tokenId) internal withLock(tokenId, 1) {
-        // ELEGANT FIX: Automatically clean up any stale, expired listing state
+        // Automatically clean up any stale, expired listing state
         // before proceeding with checks. This prevents unnecessary reverts and
         // saves the user from sending a separate cancel transaction.
         _clearIfExpiredListing(tokenId);
@@ -1053,16 +1053,14 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         return MAX_NUM_PARCELS;
     }
 
-    function minParcelSize() external pure returns (uint256) {
-        return uint256(MIN_PARCEL_SIZE);
-    }
+
 
     // ========= Utils =========
     function _isEOA(address a) internal view returns (bool) {
         return a.code.length == 0;
     }
 
-    function toString(uint256 value) internal pure returns (string memory) {
+    function toString(uint256 value) internal pure returns (string memory) {//Used by the tokenUri function for Metamask integration
         if (value == 0) {
             return "0";
         }
@@ -1081,7 +1079,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         return string(buffer);
     }
 
-    function encodeBase64(bytes memory data) internal pure returns (string memory) {
+    function encodeBase64(bytes memory data) internal pure returns (string memory) {//Used by the tokenUri function for Metamask integration
         if (data.length == 0) return "";
 
         bytes memory table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
