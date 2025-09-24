@@ -1,5 +1,20 @@
 Todo
 
+Implement MediaUpdate 
+
+Implement subgraph compatibility so all events 
+Go over all contract issues the 1 open and the 80 on pc and gpt’s list.
+
+Understand what the uri code is for and find a way to tag the context better like 
+
+Complete Transparent proxy , Timelock controller
+
+Centralize all ipb files
+
+Update w updateMedia
+Update contract with events from subgraph 
+
+See if all tests are impartial
 
 Implement fees for all actions
 
@@ -8,7 +23,8 @@ it should store the hash and I shd insure that I can decode the hash on the forn
 
 implement the parcelCounter.
 
-Implement POL  Done for real this time
+
+
 
 Implement the transparent proxy pattern
 
@@ -18,11 +34,10 @@ Create final list of invariants and write tests
 
 Go over 80 vulns see if they apply
 
-See if all tests are impartial
+Done:
 
-Create local version of POL 
-
-
+Create local version of POL -not needed
+Implement POL  Done for real this time Done for real
 
 
 

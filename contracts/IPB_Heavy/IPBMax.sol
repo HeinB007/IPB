@@ -40,6 +40,14 @@ contract IPB {
     error InvalidValue();
     error EOAOnly();
     error RecipientMustBeEOA();
+    // ========= Legacy media-update errors and granular helpers =========
+    error MediaUpdateAlreadyPending();
+    error MediaUpdateRequestNotPending();
+    error MediaUpdateExpired();
+    error MediaUpdateNotExpired();
+    error IncorrectMediaUpdateFee(uint256 expected, uint256 got);
+    error MustHaveMediaUpdateAdminRole(address caller);
+    error MediaUpdateZeroHash();
 
     // ========= Ownership/Admin =========
     address public admin;
@@ -86,10 +94,17 @@ contract IPB {
     uint256 public constant MAX_NUM_PARCELS = 1048576;      // (8192 / 8) ^ 2
     uint32 public constant  MIN_PARCEL_SIZE = 8; // Smallest square side length
     address public feeRecipient;                 // All fees go to this address. Set in constructor.
+    
+    // Single moderation admin for media updates; can be rotated by admin if compromised.
+    address public mediaUpdateAdmin;
+    // Processing fee for media update requests (pull-payment via credits), default 0.5 POL.
+    uint256 public mediaUpdateFeeNative = 0.5e18;
     uint16  public saleFeeBps=200;               // Default: 0. Settable by admin.
     uint16  public rentFeeBps=200; // Default: 0. Settable by admin.
     uint256 public mergeFeeNative; // Default: 0. Settable by admin.
     uint256 public subdivideFeeNative; // Default: 0. Settable by admin.
+    // Non-refundable fee charged when creating an offer; credited to feeRecipient.
+    uint256 public offerCreationFeeNative; // Default: 0. Settable by admin.
     uint256 public  minFeeNative = 0.2e18; // 0.2 POL 
     uint64  public  maxListDuration = 90 days; // Max length of time a parcel can be listed for in days
     uint64  public maxRentDays= 365; // Max number of days a parcel can be rented for
@@ -111,6 +126,11 @@ contract IPB {
         string mediaUrl;
         string name;
         string description;
+        // Content integrity fingerprint for current metadata. Front-ends can compute
+        // keccak256(abi.encode(url, mediaUrl, name, description)) and compare to this
+        // value to validate that the on-chain fields match what they intend to render.
+        // We store a 32-byte digest rather than arbitrary bytes to keep storage tight.
+        bytes32 contentHash;
     }
     mapping(uint256 => ParcelData) internal parcels; //Maps parcelId to parcel data
 
@@ -122,6 +142,23 @@ contract IPB {
     struct RentProposal { address proposer; uint128 totalAmount; uint128 dailyRate; uint64 daysCount; uint64 expiry; }
     mapping(uint256 => RentProposal) public rentProposals;
 
+    // ========= Media update requests =========
+    struct MediaUpdateRequest {
+        // Who initiated the request; used for auth and for clearing persistent locks.
+        address requester;
+        // Absolute UNIX timestamp when this request becomes stale/invalid.
+        uint64 expiry;
+        // Proposed values (applied on approval).
+        string imageURL;
+        string siteURL;
+        string name;
+        string description;
+        // Mandatory integrity hash for proposed payload; front end should send
+        // keccak256(abi.encode(imageURL, siteURL, name, description)).
+        bytes32 contentHash;
+    }
+    mapping(uint256 => MediaUpdateRequest) public mediaRequests;
+
     // ========= Internal accounting (pull payments) =========
     mapping(address => uint256) public credits;
 
@@ -132,6 +169,11 @@ contract IPB {
     // ========= Token ID counter =========
     uint256 public nextTokenId;
     uint256 public totalBurned;
+
+    // ========= Event ID trackers (rent-only) =========
+    // OfferId tracking removed to reduce bytecode size; subgraph can index by tokenId.
+    uint256 public nextProposalId;
+    mapping(uint256 => uint256) public currentProposalIdByParcel; // tokenId -> proposalId
 
     // ========= Unified Concurrency Locks =========
     struct AssetLock {
@@ -145,19 +187,68 @@ contract IPB {
     // ========= Events =========
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event AdminTransferred(address indexed previousAdmin, address indexed newAdmin);
-    event Subdivided(uint256 indexed parentId, uint256 c1, uint256 c2, uint256 c3, uint256 c4);
-    event Merged(uint256 indexed parentId, uint256 a, uint256 b, uint256 c, uint256 d);
-    event Listed(uint256 indexed tokenId, uint256 price, uint256 expiry);
-    event ListingCancelled(uint256 indexed tokenId);
-    event Purchased(uint256 indexed tokenId, address indexed seller, address indexed buyer, uint256 price, uint256 fee);
-    event OfferMade(uint256 indexed tokenId, address indexed buyer, uint256 amount, uint256 fee, uint256 expiry);
-    event OfferCancelled(uint256 indexed tokenId, address indexed buyer, uint256 amount);
-    event OfferAccepted(uint256 indexed tokenId, address indexed seller, address indexed buyer, uint256 amount, uint256 fee);
-    event RentProposed(uint256 indexed tokenId, address indexed proposer, uint256 dailyRate, uint256 daysCount, uint256 total, uint256 expiry);
-    event RentCancelled(uint256 indexed tokenId, address indexed proposer, uint256 amount);
-    event RentAccepted(uint256 indexed tokenId, address indexed owner, address indexed tenant, uint256 total, uint256 rentExpiry, uint256 fee);
-    event RentEnded(uint256 indexed tokenId);
+    // Initialization (subgraph compatibility: replaces DiamondInitialized)
+    event contractInitialized(uint256 timestamp, address indexed owner);
+    // Land lifecycle
+    event InitialParcelCreated(
+        uint256 indexed tokenId,
+        address indexed owner,
+        uint64 x1,
+        uint64 y1,
+        uint64 x2,
+        uint64 y2,
+        uint64 area
+    );
+    event ParcelCreated(
+        uint256 indexed parcelId,
+        address indexed owner,
+        uint256 x1,
+        uint256 y1,
+        uint256 x2,
+        uint256 y2
+    );
+    event ParcelSubdivided(uint256 indexed parentTokenId, address indexed owner, uint256[4] childTokenIds);
+    event ParcelsMerged(uint256[4] mergedParcelIds, address indexed owner, uint256 indexed newParcelId);
+    // Listings / Sales
+    event ParcelListed(uint256 indexed parcelId, address indexed seller, uint256 price, bool isPublic, uint256 expiresAt);
+    event ListingCancelled(uint256 indexed parcelId, address indexed seller);
+    event ParcelSold(uint256 indexed parcelId, address indexed seller, address indexed buyer, uint256 price);
+    // Offers
+    event OfferMade(
+        uint256 indexed parcelId,
+        address indexed from,
+        address to,
+        uint256 offerAmount,
+        uint256 expiryBlock,
+        uint256 creationFee,
+        uint256 offerFee,
+        address feeRecipient
+    );
+    event OfferCancelled(uint256 indexed parcelId, address indexed from);
+    event OfferAccepted(uint256 indexed parcelId, address indexed seller, address buyer, uint256 price);
+    // Rentals
+    event RentalProposalMade(
+        uint256 indexed proposalId,
+        uint256 indexed parcelId,
+        address indexed proposer,
+        address owner,
+        uint256 rentalAmount,
+        uint256 duration,
+        uint256 proposalExpiry,
+        uint256 outbidAmount,
+        address outbidder,
+        uint256 previousProposalId
+    );
+    event RentalAccepted(uint256 indexed proposalId, uint256 indexed parcelId, address indexed owner, address tenant, uint256 rentalAmount, uint256 rentalExpiry);
+    event RentalProposalCancelled(uint256 indexed proposalId, uint256 indexed parcelId, address indexed cancelledBy, uint256 refundAmount);
+    event RentalEnded(uint256 indexed parcelId, address indexed owner, address indexed tenant, address endedBy);
+    // Metadata
     event MetadataUpdated(uint256 indexed tokenId, string url, string mediaUrl, string name, string description);
+    // Subgraph-compat: content is the primary media URL (imageURL).
+    event ParcelContentUpdated(uint256 indexed parcelId, address indexed owner, string content, bytes32 contentHash);
+    // Extra convenience for UIs: separate text updates (not required by subgraph).
+    event ParcelTextUpdated(uint256 indexed parcelId, address indexed owner, string name, string description);
+    // Admin/config/misc
     event CreditsWithdrawn(address indexed to, uint256 amount);
     event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint256 subdivideFeeNative, uint256 mergeFeeNative);
     event FeeRecipientUpdated(address indexed oldRecipient, address indexed newRecipient);
@@ -165,6 +256,27 @@ contract IPB {
     event Paused(bool isPaused);
     event DurationsUpdated(uint64 maxListDuration, uint64 maxRentDays);
     event ForcedFundsReceived(address indexed from, uint256 amount);
+    // New: configurable offer creation fee
+    event OfferCreationFeeUpdated(uint256 newFee);
+    
+    // ========= Legacy media-update workflow and parity events =========
+    // Emitted when a user requests a media/metadata update for a parcel.
+    event MediaUpdateRequested(
+        uint256 indexed tokenId,
+        address indexed requester,
+        string proposedImageURL,
+        string proposedSiteURL,
+        uint256 feePaid
+    );
+    // Emitted when the mediaUpdateAdmin approves and applies an update.
+    event MediaUpdateApproved(uint256 indexed tokenId, string imageURL, string siteURL);
+    // Emitted when the mediaUpdateAdmin rejects an update, or when it is canceled/expired.
+    event MediaUpdateRejected(uint256 indexed tokenId, string reason);
+    // Emitted when a parcel's media URLs are actually changed (legacy parity for subgraph).
+    event ParcelMediaUpdated(uint256 indexed tokenId, string imageURL, string siteURL);
+    // Admin/config events to mirror legacy surface area.
+    event MediaUpdateAdminSet(address indexed newAdmin);
+    event MediaUpdateProcessingFeeSet(uint256 newFee);
 
     // ========= Constructor =========
     constructor(
@@ -187,10 +299,33 @@ contract IPB {
             url: "",
             mediaUrl: "",
             name: "Genesis Parcel",
-            description: "The original 8192x8192 parcel."
+            description: "The original 8192x8192 parcel.",
+            contentHash: bytes32(0)
         });
 
         nextTokenId = GENESIS_TOKEN_ID + 1;
+
+        // Emit initial creation events for the genesis parcel
+        uint64 area = uint64(MAX_COORD) * uint64(MAX_COORD);
+        emit InitialParcelCreated(
+            GENESIS_TOKEN_ID,
+            playerOne,
+            uint64(0),
+            uint64(0),
+            uint64(MAX_COORD),
+            uint64(MAX_COORD),
+            area
+        );
+        emit ParcelCreated(
+            GENESIS_TOKEN_ID,
+            playerOne,
+            0,
+            0,
+            MAX_COORD,
+            MAX_COORD
+        );
+
+        emit contractInitialized(block.timestamp, admin);
     }
 
     // ========= Views =========
@@ -206,44 +341,12 @@ contract IPB {
 
     function tokenURI(uint256 tokenId) external view returns (string memory) {
         if (_ownerOf[tokenId] == address(0)) revert NotMinted();
+        return parcels[tokenId].url;
+    }
 
-        ParcelData memory p = parcels[tokenId];
-
-        uint32 width = p.x2 - p.x1;
-        uint32 height = p.y2 - p.y1;
-
-        string memory escapedName = escapeJsonString(p.name);
-        string memory escapedDescription = escapeJsonString(p.description);
-        string memory escapedMediaUrl = escapeJsonString(p.mediaUrl);
-
-        string memory metadataPart = string(abi.encodePacked(
-            '"name": "', escapedName, '",',
-            '"description": "', escapedDescription, '",',
-            '"image": "', escapedMediaUrl, '",'
-        ));
-
-        string memory attributesPart = string(abi.encodePacked(
-            '"attributes": [',
-                '{"trait_type": "Width", "value": ', toString(width), '},',
-                '{"trait_type": "Height", "value": ', toString(height), '},',
-                '{"trait_type": "X1", "value": ', toString(p.x1), '},'
-        ));
-
-        string memory attributesPart2 = string(abi.encodePacked(
-                '{"trait_type": "Y1", "value": ', toString(p.y1), '},',
-                '{"trait_type": "X2", "value": ', toString(p.x2), '},',
-                '{"trait_type": "Y2", "value": ', toString(p.y2), '}',
-            ']'
-        ));
-
-        string memory json = string(abi.encodePacked(
-            '{', metadataPart, attributesPart, attributesPart2, '}'
-        ));
-
-        return string(abi.encodePacked(
-            "data:application/json;base64,",
-            encodeBase64(bytes(json))
-        ));
+    // Compatibility helper for tests expecting a function rather than a constant.
+    function minParcelSize() external pure returns (uint32) {
+        return MIN_PARCEL_SIZE;
     }
 
     function getParcel(uint256 tokenId) external view returns (
@@ -257,6 +360,16 @@ contract IPB {
         tenant = p.tenant; rentalExpiry = p.rentalExpiry; lastUpdated = p.lastUpdated;
         listPrice = p.listPrice; listExpiry = p.listExpiry; name_ = p.name;
         description_ = p.description; url_ = p.url; mediaUrl_ = p.mediaUrl;
+    }
+
+    /**
+     * @notice Returns the content integrity hash for the parcel's current metadata.
+     * @dev Front-ends can compute keccak256(abi.encode(url, mediaUrl, name, description))
+     *      and compare to this value for tamper detection.
+     */
+    function getContentHash(uint256 tokenId) external view returns (bytes32) {
+        if (_ownerOf[tokenId] == address(0)) revert NotMinted();
+        return parcels[tokenId].contentHash;
     }
 
     // ========= Single entrypoint for all state-changing actions =========
@@ -273,8 +386,15 @@ contract IPB {
         } else if (op == 11) { (uint256 tokenId, uint256 deadline) = abi.decode(data, (uint256, uint256)); _acceptRentProposal(tokenId, deadline);
         } else if (op == 12) { _endRental(abi.decode(data, (uint256)));
         } else if (op == 13) { 
-            (uint256 tokenId, string memory url_, string memory media_, string memory name_, string memory desc_) = abi.decode(data, (uint256, string, string, string, string)); 
-            _updateMetadata(tokenId, url_, media_, name_, desc_);
+            (
+                uint256 tokenId,
+                string memory url_,
+                string memory media_,
+                string memory name_,
+                string memory desc_,
+                bytes32 contentHash_
+            ) = abi.decode(data, (uint256, string, string, string, string, bytes32));
+            _requestMediaUpdate(tokenId, url_, media_, name_, desc_, contentHash_);
         } else if (op == 15) { _withdrawCredits(abi.decode(data, (uint256)));
         } else if (op == 21) { (uint256 a, uint256 b, uint256 c, uint256 d) = abi.decode(data, (uint256, uint256, uint256, uint256)); _mergeParcels(a,b,c,d);
         } else { revert InvalidParam(); }
@@ -303,6 +423,32 @@ contract IPB {
         subdivideFeeNative = _subdivideFeeNative;
         mergeFeeNative = _mergeFeeNative;
         emit FeesUpdated(_saleFeeBps, _rentFeeBps, _subdivideFeeNative, _mergeFeeNative);
+    }
+
+    /**
+     * @notice Sets the non-refundable offer creation fee (in native token).
+     */
+    function setOfferCreationFee(uint256 newFee) external onlyAdmin {
+        offerCreationFeeNative = newFee;
+        emit OfferCreationFeeUpdated(newFee);
+    }
+
+    // ========= Admin: media update configuration =========
+    /**
+     * @notice Sets the single media update admin EOA. Rotate if the admin is compromised.
+     */
+    function setMediaUpdateAdmin(address newAdmin) external onlyAdmin {
+        if (newAdmin == address(0)) revert ZeroAddress();
+        mediaUpdateAdmin = newAdmin;
+        emit MediaUpdateAdminSet(newAdmin);
+    }
+
+    /**
+     * @notice Sets the processing fee for media update requests. Default 0.5 POL.
+     */
+    function setMediaUpdateFee(uint256 newFee) external onlyAdmin {
+        mediaUpdateFeeNative = newFee;
+        emit MediaUpdateProcessingFeeSet(newFee);
     }
 
     function setMinFee(uint256 _minFeeNative) external onlyAdmin {
@@ -376,12 +522,17 @@ contract IPB {
         uint32 midX = x1 + (w >> 1);
         uint32 midY = y1 + (w >> 1);
         _mint(o, firstNewId);     parcels[firstNewId]     = _newParcel(x1,   y1,   midX, midY);
+        emit ParcelCreated(firstNewId, o, x1, y1, midX, midY);
         _mint(o, firstNewId + 1); parcels[firstNewId + 1] = _newParcel(midX, y1,   x2,   midY);
+        emit ParcelCreated(firstNewId + 1, o, midX, y1, x2, midY);
         _mint(o, firstNewId + 2); parcels[firstNewId + 2] = _newParcel(x1,   midY, midX, y2);
+        emit ParcelCreated(firstNewId + 2, o, x1, midY, midX, y2);
         _mint(o, firstNewId + 3); parcels[firstNewId + 3] = _newParcel(midX, midY, x2,   y2);
+        emit ParcelCreated(firstNewId + 3, o, midX, midY, x2, y2);
         
         // Emit the event after state changes
-        emit Subdivided(tokenId, firstNewId, firstNewId + 1, firstNewId + 2, firstNewId + 3);
+        uint256[4] memory childIds = [firstNewId, firstNewId + 1, firstNewId + 2, firstNewId + 3];
+        emit ParcelSubdivided(tokenId, o, childIds);
 
         // ================= INTERACTIONS =================
         // External POL transfer already taken via _takeNative above
@@ -431,6 +582,7 @@ contract IPB {
         uint256 parentId = nextTokenId++;
         _mint(o, parentId);
         parcels[parentId] = _newParcel(minX, minY, minX + (w << 1), minY + (w << 1));
+        emit ParcelCreated(parentId, o, minX, minY, minX + (w << 1), minY + (w << 1));
 
         // Credit fee to recipient (no pending state needed)
         if (fee > 0) {
@@ -438,7 +590,8 @@ contract IPB {
         }
 
         // Emit event after state changes
-        emit Merged(parentId, a, b, c, d);
+        uint256[4] memory mergedIds = [a, b, c, d];
+        emit ParcelsMerged(mergedIds, o, parentId);
 
         // ================= INTERACTIONS =================
         // External POL transfer already taken via _takeNative above
@@ -461,7 +614,7 @@ contract IPB {
         p.listPrice = price;
         p.listExpiry = expiry;
         p.lastUpdated = uint64(block.timestamp);
-        emit Listed(tokenId, price, expiry);
+        emit ParcelListed(tokenId, o, price, true, expiry);
     }
 
     function _cancelListing(uint256 tokenId) internal {
@@ -475,11 +628,13 @@ contract IPB {
         p.listPrice = 0;
         p.listExpiry = 0;
         p.lastUpdated = uint64(block.timestamp);
-        emit ListingCancelled(tokenId);
+        emit ListingCancelled(tokenId, o);
     }
 
     function _buyListed(uint256 tokenId, uint120 maxPrice, uint256 deadline) internal withLock(tokenId, 5) {
         if (block.timestamp > deadline) revert TransactionExpired();
+            _clearIfExpiredListing(tokenId); // <— added this for consistency so it works just like in rentals
+
         address seller = ownerOf(tokenId);
         if (seller == msg.sender) revert Unauthorized();
     
@@ -507,7 +662,7 @@ contract IPB {
         p.lastUpdated = uint64(block.timestamp);
 
         _transfer(seller, buyer, tokenId);
-        emit Purchased(tokenId, seller, buyer, price, fee);
+        emit ParcelSold(tokenId, seller, buyer, price);
     }
 
 
@@ -531,13 +686,28 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             totalOffersEscrowed -= uint256(cur.amount);
             _releaseEscrowToCredits(cur.buyer, cur.amount);
         }
-
-        _takeNative(uint256(amount));
+        // Collect escrow + non-refundable creation fee in a single payment.
+        uint256 totalIn = uint256(amount) + offerCreationFeeNative;
+        if (msg.value != totalIn) revert InvalidValue();
+        if (offerCreationFeeNative > 0) {
+            credits[feeRecipient] += offerCreationFeeNative;
+        }
 
         offers[tokenId] = Offer({ buyer: msg.sender, amount: amount, expiry: expiry });
         // add new offer to escrow totals
         totalOffersEscrowed += uint256(amount);
-        emit OfferMade(tokenId, msg.sender, amount, 0, expiry);
+
+        address toAddr = ownerOf(tokenId);
+        emit OfferMade(
+            tokenId,
+            msg.sender,
+            toAddr,
+            amount,
+            expiry,
+            offerCreationFeeNative,
+            0,
+            feeRecipient
+        );
     }
 
     function _cancelOffer(uint256 tokenId) internal {
@@ -548,7 +718,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         Offer storage cur = offers[tokenId];
         address b = cur.buyer;
         if (b == address(0)) revert NoActiveOffer();
-        if (b != msg.sender && cur.expiry > block.timestamp) {
+        // Disallow maker self-cancel before expiry; only owner can cancel pre-expiry.
+        if (cur.expiry > block.timestamp) {
             address o = ownerOf(tokenId);
             if (msg.sender != o) revert Unauthorized();
         }
@@ -557,7 +728,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         totalOffersEscrowed -= uint256(amt);
         delete offers[tokenId];
         _releaseEscrowToCredits(b, amt);
-        emit OfferCancelled(tokenId, b, amt);
+        emit OfferCancelled(tokenId, b);
     }
 
     function _acceptOffer(uint256 tokenId, uint256 deadline) internal withLock(tokenId, 8) {
@@ -599,7 +770,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         _transfer(seller, buyer, tokenId);
         parcels[tokenId].lastUpdated = uint64(block.timestamp);
         
-        emit OfferAccepted(tokenId, seller, buyer, amount, fee);
+        emit OfferAccepted(tokenId, seller, buyer, amount);
     }
 
     // ========= Rentals =========
@@ -624,7 +795,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (total > MAX_PRICE_NATIVE) revert PriceTooHigh();
         
         RentProposal storage rp = rentProposals[tokenId];
-        
+
+        // Prepare outbid context if a proposal exists
+        uint256 outbidAmount = 0;
+        address outbidder = address(0);
+        uint256 previousProposalId = currentProposalIdByParcel[tokenId];
         // Check for a pre-existing proposal
         if (rp.proposer != address(0)) {
             // If it's still ACTIVE, enforce the outbidding rule
@@ -632,8 +807,9 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
                 uint256 minNext = (uint256(rp.totalAmount) * 105) / 100;
                 if (total < minNext) revert RentTooLow();
             }
-            
-            // ALWAYS refund the previous proposer (active or expired) before overwriting
+            // Capture outbid context then refund the previous proposer (active or expired)
+            outbidAmount = uint256(rp.totalAmount);
+            outbidder = rp.proposer;
             totalRentEscrowed -= uint256(rp.totalAmount);
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
@@ -643,8 +819,24 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
         });
         totalRentEscrowed += uint256(total);
-        emit RentProposed(tokenId, msg.sender, dailyRate, daysCount, total, expiry);
+        uint256 proposalId = ++nextProposalId;
+        currentProposalIdByParcel[tokenId] = proposalId;
+        emit RentalProposalMade(
+            proposalId,
+            tokenId,
+            msg.sender,
+            ownerOf(tokenId),
+            total,
+            daysCount,
+            expiry,
+            outbidAmount,
+            outbidder,
+            previousProposalId
+        );
     }
+
+    // ========= Offer ID helpers (subgraph/front-end compatibility) =========
+    // Subgraph-only offerId wrappers removed to reduce bytecode size.
 
     function _cancelRentProposal(uint256 tokenId) internal {
         _ensureNoValue();
@@ -660,9 +852,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         }
         uint128 amt = rp.totalAmount;
         totalRentEscrowed -= uint256(amt);
+        uint256 proposalId = currentProposalIdByParcel[tokenId];
         delete rentProposals[tokenId];
+        currentProposalIdByParcel[tokenId] = 0;
         _releaseEscrowToCredits(pr, amt);
-        emit RentCancelled(tokenId, pr, amt);
+        emit RentalProposalCancelled(proposalId, tokenId, msg.sender, amt);
     }
 
     function _acceptRentProposal(uint256 tokenId, uint256 deadline) internal withLock(tokenId, 11) {
@@ -704,9 +898,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         p.lastUpdated = uint64(block.timestamp);
         address tenant = rp.proposer;
         totalRentEscrowed -= total;
+        uint256 proposalId = currentProposalIdByParcel[tokenId];
         delete rentProposals[tokenId];
+        currentProposalIdByParcel[tokenId] = 0;
 
-        emit RentAccepted(tokenId, o, tenant, total, p.rentalExpiry, fee);
+        emit RentalAccepted(proposalId, tokenId, o, tenant, total, p.rentalExpiry);
     }
 
     function _endRental(uint256 tokenId) internal {
@@ -722,15 +918,113 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             // If the rental has NOT expired, ONLY the tenant can end it early.
             if (msg.sender != p.tenant) revert Unauthorized();
         }
-        
+        address o = ownerOf(tokenId);
+        address t = p.tenant;
         p.state = uint8(State.ACTIVE_AVAILABLE);
         p.tenant = address(0);
         p.rentalExpiry = 0;
         p.lastUpdated = uint64(block.timestamp);
-        emit RentEnded(tokenId);
+        emit RentalEnded(tokenId, o, t, msg.sender);
     }
 
     // ========= Media / Metadata =========
+    /**
+     * @notice Internal helper to apply metadata fields atomically to a parcel.
+     * @dev Does not emit events. Callers emit legacy parity events after applying.
+     */
+    function _applyMetadata(
+        uint256 tokenId,
+        string memory url_,
+        string memory media_,
+        string memory name_,
+        string memory desc_,
+        bytes32 contentHash_
+    ) internal {
+        ParcelData storage p = parcels[tokenId];
+        p.url = url_;
+        p.mediaUrl = media_;
+        p.name = name_;
+        p.description = desc_;
+        p.contentHash = contentHash_;
+        p.lastUpdated = uint64(block.timestamp);
+    }
+
+    /**
+     * @notice Submit a media/metadata update request. Locks the parcel until resolved.
+     * @dev Requires exact fee payment; fee is retained regardless of outcome.
+     *      Request expires after 5 minutes and can be explicitly expired.
+     *      Uses a persistent asset lock (no user lock) to block conflicting ops.
+     */
+    function _requestMediaUpdate(
+        uint256 tokenId,
+        string memory url_,
+        string memory media_,
+        string memory name_,
+        string memory desc_,
+        bytes32 contentHash_
+    ) internal {
+        if (bytes(url_).length > 256) revert InvalidParam();
+        if (bytes(media_).length > 256) revert InvalidParam();
+        if (bytes(name_).length > 128) revert InvalidParam();
+        if (bytes(desc_).length > 512) revert InvalidParam();
+        if (contentHash_ == bytes32(0)) revert MediaUpdateZeroHash();
+
+        // Fee must be paid exactly on submission.
+        if (msg.value != mediaUpdateFeeNative) {
+            revert IncorrectMediaUpdateFee(mediaUpdateFeeNative, msg.value);
+        }
+
+        address o = ownerOf(tokenId);
+        ParcelData storage p = parcels[tokenId];
+
+        // Access: tenant controls while rented, otherwise owner.
+        if (p.state == uint8(State.ACTIVE_RENTED)) {
+            if (msg.sender != p.tenant) revert Unauthorized();
+        } else {
+            if (msg.sender != o) revert NotOwner();
+        }
+
+        // Handle existing request first: if expired, clear it (and its lock) and emit rejection.
+        MediaUpdateRequest storage req = mediaRequests[tokenId];
+        if (req.requester != address(0)) {
+            if (block.timestamp > req.expiry) {
+                // Clear expired request and its lock, then continue to accept the new one.
+                if (assetLocks[tokenId].holder == req.requester) {
+                    delete assetLocks[tokenId];
+                }
+                delete mediaRequests[tokenId];
+                emit MediaUpdateRejected(tokenId, "Expired without approval");
+            } else {
+                revert MediaUpdateAlreadyPending();
+            }
+        }
+
+        // Refuse to proceed if another operation currently locks the asset.
+        if (assetLocks[tokenId].holder != address(0)) revert AssetLocked();
+
+        // Persist request with a 5-minute validity window.
+        uint64 expiry = uint64(block.timestamp + 5 minutes);
+        mediaRequests[tokenId] = MediaUpdateRequest({
+            requester: msg.sender,
+            expiry: expiry,
+            imageURL: media_,
+            siteURL: url_,
+            name: name_,
+            description: desc_,
+            contentHash: contentHash_
+        });
+
+        // Persistently lock the asset (no user-level op lock) until resolution.
+        assetLocks[tokenId] = AssetLock({ holder: msg.sender, expiry: expiry, op: 13 });
+
+        // Credit the fee to the feeRecipient via pull-payments.
+        credits[feeRecipient] += msg.value;
+
+        emit MediaUpdateRequested(tokenId, msg.sender, media_, url_, msg.value);
+    }
+    // Legacy direct update remains in codebase but is no longer used; media updates
+    // flow through request->approve/reject. Left here for reference and potential
+    // controlled migrations. Not emitted in this version to keep parity with legacy events.
     function _updateMetadata(
         uint256 tokenId,
         string memory url_,
@@ -743,23 +1037,98 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (bytes(media_).length > 256) revert InvalidParam();
         if (bytes(name_).length > 128) revert InvalidParam();
         if (bytes(desc_).length > 512) revert InvalidParam();
-        
         address o = ownerOf(tokenId);
         ParcelData storage p = parcels[tokenId];
-
         if (p.state == uint8(State.ACTIVE_RENTED)) {
             if (msg.sender != p.tenant) revert Unauthorized();
         } else {
             if (msg.sender != o) revert NotOwner();
         }
-        
-        p.url = url_;
-        p.mediaUrl = media_;
-        p.name = name_;
-        p.description = desc_;
-        p.lastUpdated = uint64(block.timestamp);
-        
-        emit MetadataUpdated(tokenId, url_, media_, name_, desc_);
+        _applyMetadata(tokenId, url_, media_, name_, desc_, bytes32(0));
+        // Intentionally not emitting MetadataUpdated; legacy parity uses MediaUpdate* events.
+    }
+
+    // ========= Media admin workflow =========
+    /**
+     * @notice Approves a pending media update and applies it to the parcel.
+     * @dev Only the configured mediaUpdateAdmin (EOA) can approve. Reverts if expired.
+     */
+    function approveMediaUpdate(uint256 tokenId) external nonReentrant onlyEOA {
+        if (msg.sender != mediaUpdateAdmin) revert MustHaveMediaUpdateAdminRole(msg.sender);
+        MediaUpdateRequest storage req = mediaRequests[tokenId];
+        address requester = req.requester;
+        if (requester == address(0)) revert MediaUpdateRequestNotPending();
+        if (block.timestamp > req.expiry) revert MediaUpdateExpired();
+
+        // Cache for events before clearing storage
+        string memory imageURL = req.imageURL;
+        string memory siteURL = req.siteURL;
+        string memory name_ = req.name;
+        string memory description_ = req.description;
+        bytes32 contentHash_ = req.contentHash;
+        _applyMetadata(tokenId, siteURL, imageURL, name_, description_, contentHash_);
+
+        // Clear request and persistent lock
+        delete mediaRequests[tokenId];
+        if (assetLocks[tokenId].holder == requester) {
+            delete assetLocks[tokenId];
+        }
+
+        emit MediaUpdateApproved(tokenId, imageURL, siteURL);
+        emit ParcelMediaUpdated(tokenId, imageURL, siteURL);
+        emit ParcelContentUpdated(tokenId, ownerOf(tokenId), imageURL, contentHash_);
+        emit ParcelTextUpdated(tokenId, ownerOf(tokenId), name_, description_);
+    }
+
+    /**
+     * @notice Rejects a pending media update request with a reason.
+     * @dev Only mediaUpdateAdmin (EOA). Works whether expired or not.
+     */
+    function rejectMediaUpdate(uint256 tokenId, string calldata reason) external nonReentrant onlyEOA {
+        if (msg.sender != mediaUpdateAdmin) revert MustHaveMediaUpdateAdminRole(msg.sender);
+        MediaUpdateRequest storage req = mediaRequests[tokenId];
+        address requester = req.requester;
+        if (requester == address(0)) revert MediaUpdateRequestNotPending();
+        delete mediaRequests[tokenId];
+        if (assetLocks[tokenId].holder == requester) {
+            delete assetLocks[tokenId];
+        }
+        emit MediaUpdateRejected(tokenId, bytes(reason).length == 0 ? "Rejected by admin" : reason);
+    }
+
+    /**
+     * @notice Allows the current parcel controller (owner or active tenant) to cancel a pending media update.
+     */
+    function cancelMediaUpdateRequest(uint256 tokenId) external nonReentrant onlyEOA {
+        MediaUpdateRequest storage req = mediaRequests[tokenId];
+        address requester = req.requester;
+        if (requester == address(0)) revert MediaUpdateRequestNotPending();
+
+        ParcelData storage p = parcels[tokenId];
+        bool isOwner = (ownerOf(tokenId) == msg.sender);
+        bool isTenant = (p.state == uint8(State.ACTIVE_RENTED) && p.tenant == msg.sender);
+        if (!isOwner && !isTenant) revert Unauthorized();
+
+        delete mediaRequests[tokenId];
+        if (assetLocks[tokenId].holder == requester) {
+            delete assetLocks[tokenId];
+        }
+        emit MediaUpdateRejected(tokenId, "Canceled by user");
+    }
+
+    /**
+     * @notice Expires a stale (5+ minutes old) media update request and releases the lock.
+     */
+    function expireMediaUpdate(uint256 tokenId) external nonReentrant onlyEOA {
+        MediaUpdateRequest storage req = mediaRequests[tokenId];
+        address requester = req.requester;
+        if (requester == address(0)) revert MediaUpdateRequestNotPending();
+        if (block.timestamp <= req.expiry) revert MediaUpdateNotExpired();
+        delete mediaRequests[tokenId];
+        if (assetLocks[tokenId].holder == requester) {
+            delete assetLocks[tokenId];
+        }
+        emit MediaUpdateRejected(tokenId, "Expired without approval");
     }
 
 
@@ -824,7 +1193,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             url: "",
             mediaUrl: "",
             name: "",
-            description: ""
+            description: "",
+            contentHash: bytes32(0)
         });
     }
 
@@ -835,7 +1205,6 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             totalOffersEscrowed -= uint256(amount);
             delete offers[tokenId];
             _releaseEscrowToCredits(buyer, amount);
-            emit OfferCancelled(tokenId, buyer, amount);
         }
     }
 
@@ -845,8 +1214,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             uint128 totalAmount = rp.totalAmount; address proposer = rp.proposer;
             totalRentEscrowed -= uint256(totalAmount);
             delete rentProposals[tokenId];
+            currentProposalIdByParcel[tokenId] = 0;
             _releaseEscrowToCredits(proposer, totalAmount);
-            emit RentCancelled(tokenId, proposer, totalAmount);
         }
     }
 
@@ -873,7 +1242,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             p.listPrice = 0;
             p.listExpiry = 0;
             p.lastUpdated = uint64(block.timestamp);
-            emit ListingCancelled(tokenId);
+            emit ListingCancelled(tokenId, ownerOf(tokenId));
         }
     }
 
@@ -1019,10 +1388,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // Accept forced sends of POL
     receive() external payable {
         if (msg.value > 0) {
-            if (msg.value > 0) {
             credits[feeRecipient] += msg.value; // Auto-allocate to feeRecipient
-          
-        }
             emit ForcedFundsReceived(msg.sender, msg.value);
         }
     }
@@ -1048,118 +1414,8 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         return nextTokenId - GENESIS_TOKEN_ID - totalBurned;
     }
 
-    function maxPossibleParcels() external pure returns (uint256) {
-        // Maximum if fully subdivided to minimum size parcels
-        return MAX_NUM_PARCELS;
-    }
-
-
-
     // ========= Utils =========
     function _isEOA(address a) internal view returns (bool) {
         return a.code.length == 0;
     }
-
-    function toString(uint256 value) internal pure returns (string memory) {//Used by the tokenUri function for Metamask integration
-        if (value == 0) {
-            return "0";
-        }
-        uint256 temp = value;
-        uint256 digits;
-        while (temp != 0) {
-            digits++;
-            temp /= 10;
-        }
-        bytes memory buffer = new bytes(digits);
-        while (value != 0) {
-            digits -= 1;
-            buffer[digits] = bytes1(uint8(48 + uint256(value % 10)));
-            value /= 10;
-        }
-        return string(buffer);
-    }
-
-    function encodeBase64(bytes memory data) internal pure returns (string memory) {//Used by the tokenUri function for Metamask integration
-        if (data.length == 0) return "";
-
-        bytes memory table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        uint256 encodedLen = 4 * ((data.length + 2) / 3);
-        bytes memory result = new bytes(encodedLen);
-
-        uint256 resultIndex = 0;
-        uint256 dataIndex = 0;
-
-        while (dataIndex < data.length) {
-            uint256 a = uint256(uint8(data[dataIndex++]));
-            uint256 b = dataIndex < data.length ? uint256(uint8(data[dataIndex++])) : 0;
-            uint256 c = dataIndex < data.length ? uint256(uint8(data[dataIndex++])) : 0;
-
-            uint256 triple = (a << 16) | (b << 8) | c;
-
-            result[resultIndex++] = table[(triple >> 18) & 0x3F];
-            result[resultIndex++] = table[(triple >> 12) & 0x3F];
-            result[resultIndex++] = table[(triple >> 6) & 0x3F];
-            result[resultIndex++] = table[triple & 0x3F];
-        }
-
-        // Add padding
-        uint256 remainder = data.length % 3;
-        if (remainder == 1) {
-            result[encodedLen - 1] = 0x3d; // '='
-            result[encodedLen - 2] = 0x3d; // '='
-        } else if (remainder == 2) {
-            result[encodedLen - 1] = 0x3d; // '='
-        }
-
-        return string(result);
-    }
-
-    function escapeJsonString(string memory str) internal pure returns (string memory) {
-        bytes memory strBytes = bytes(str);
-        if (strBytes.length == 0) return str;
-
-        uint256 escapeCount = 0;
-        for (uint256 i = 0; i < strBytes.length; i++) {
-            bytes1 char = strBytes[i];
-            if (char == 0x22 || char == 0x5C || char == 0x08 || char == 0x0C || char == 0x0A || char == 0x0D || char == 0x09) {
-                escapeCount++;
-            }
-        }
-
-        if (escapeCount == 0) return str;
-
-        bytes memory escaped = new bytes(strBytes.length + escapeCount);
-        uint256 j = 0;
-
-        for (uint256 i = 0; i < strBytes.length; i++) {
-            bytes1 char = strBytes[i];
-            if (char == 0x22) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x22;
-            } else if (char == 0x5C) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x5C;
-            } else if (char == 0x08) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x62;
-            } else if (char == 0x0C) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x66;
-            } else if (char == 0x0A) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x6E;
-            } else if (char == 0x0D) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x72;
-            } else if (char == 0x09) {
-                escaped[j++] = 0x5C;
-                escaped[j++] = 0x74;
-            } else {
-                escaped[j++] = char;
-            }
-        }
-
-        return string(escaped);
-    }
-
 }

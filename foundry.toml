@@ -41,3 +41,14 @@ optimizer = true
 optimizer_runs = 1
 via_ir = true
 code_size_limit = 32768
+
+[profile.proxy]
+src = "contracts"
+out = "out"
+libs = ["lib"]
+test = "test/transparentProxy"
+script = "script"
+solc_version = "0.8.28"
+optimizer = true
+optimizer_runs = 1
+via_ir = true

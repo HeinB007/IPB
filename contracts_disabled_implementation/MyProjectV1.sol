@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.27;
 
-import {BaseUpgradeable} from "../base/BaseUpgradeable.sol";
-import {NamespacedStorage} from "../base/NamespacedStorage.sol";
+import {BaseUpgradeable} from "../contracts_disabled_base/BaseUpgradeable.sol";
+import {NamespacedStorage} from "../contracts_disabled_base/NamespacedStorage.sol";
 
 /**
  * @title MyProjectV1
