@@ -1,13 +1,18 @@
 Todo
 
-Implement MediaUpdate 
 
-Implement subgraph compatibility so all events 
+Update all tests to work on the current version 
+Have a test reviewer analyze all tests for efficacy and see if additional tests are warranted
+Fix all issues found in GPT5 audit
+Audit Timelock , proxy Admin , proxy and implementation contracts and fix 
+
+
+
 Go over all contract issues the 1 open and the 80 on pc and gpt’s list.
 
 Understand what the uri code is for and find a way to tag the context better like 
 
-Complete Transparent proxy , Timelock controller
+Complete Transparent proxy , Timelock controller 
 
 Centralize all ipb files
 
@@ -35,10 +40,10 @@ Create final list of invariants and write tests
 Go over 80 vulns see if they apply
 
 Done:
-
+Implement subgraph compatibility so all events -Done 1 todo added to subgraph
 Create local version of POL -not needed
 Implement POL  Done for real this time Done for real
-
+Implement MediaUpdate -Done
 
 
 

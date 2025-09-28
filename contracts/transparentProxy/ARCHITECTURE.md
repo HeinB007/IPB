@@ -43,8 +43,7 @@ Upgrade Flow
 
 Gas & Alternatives
 - Transparent proxy overhead: ~2.5–3k gas per call.
-- UUPS reduces overhead but moves upgrade function into implementation; transparent favored here for clarity and admin separation.
-- Beacon proxy useful for many similar proxies upgraded atomically.
+
 
 Operational Recommendations
 - Use multi-sig to own admin contracts.

@@ -92,8 +92,8 @@ Deployment & Operations Checklist
 
 Upgrade Checklist
 - Prepare
-  - New implementation deployed and verified
   - Storage layout reviewed (no deletions/reorders)
+  - New implementation deployed and verified
   - Reinitializer data prepared
 - Run pre-check script
   - `forge script script/ProxyUpgradeCompatibility.s.sol:ProxyUpgradeCompatibilityScript -vvvv` (no broadcast)
@@ -105,6 +105,7 @@ Upgrade Checklist
   - For direct ProxyAdmin: upgradeAndCall(impl, data)
   - For timelocked: proposeUpgrade → wait delay → executeUpgrade
 - Validate
+- Gate every reinitializer with onlyAdmin and add a regression test.
   - State preserved (spot checks and scripted checks)
   - New functions callable
   - Events emitted and recorded
