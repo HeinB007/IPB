@@ -281,7 +281,9 @@ contract IPBMaxV2 {
     event ForcedFundsReceived(address indexed from, uint256 amount);
     // New: configurable offer creation fee
     event OfferCreationFeeUpdated(uint256 newFee);
-    
+    // Admin-controlled credit transfers
+    event CreditsSweep(address indexed from, address indexed to, uint256 amount);
+
     // ========= Legacy media-update workflow and parity events =========
     // Emitted when a user requests a media/metadata update for a parcel.
     event MediaUpdateRequested(
@@ -370,8 +372,7 @@ contract IPBMaxV2 {
         emit contractInitialized(block.timestamp, admin);
     }
 
-    function initializeV2(uint256 flag, address collector) external reinitializer(2) {
-        _requireInitAuthority();
+    function initializeV2(uint256 flag, address collector) external reinitializer(2) onlyAdmin {
         v2FeatureFlag = flag;
         v2Collector = collector;
     }
@@ -527,6 +528,27 @@ contract IPBMaxV2 {
     function setPaused(bool _paused) external onlyAdmin {
         paused = _paused;
         emit Paused(_paused);
+    }
+
+    /**
+     * @notice Allows admin to transfer credits from one address to another.
+     * @dev This enables moving credits to contract addresses (like Gnosis Safe) since
+     * feeRecipient is restricted to EOAs. Only admin can call this for security.
+     * @param from Address to transfer credits from
+     * @param to Address to transfer credits to
+     * @param amount Amount of credits to transfer
+     */
+    function sweepCredits(address from, address to, uint256 amount) external onlyAdmin {
+        if (from == address(0) || to == address(0)) revert ZeroAddress();
+        if (amount == 0) revert InvalidParam();
+
+        uint256 fromBalance = credits[from];
+        if (fromBalance < amount) revert InvalidParam();
+
+        credits[from] = fromBalance - amount;
+        credits[to] += amount;
+
+        emit CreditsSweep(from, to, amount);
     }
 
     /**
@@ -1465,6 +1487,15 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // ========= View Helpers for Invariant Testing =========
     function totalEscrowed() external view returns (uint256 offersSum, uint256 rentSum) {
         return (totalOffersEscrowed, totalRentEscrowed);
+    }
+
+    // ========= Testing Helpers =========
+    /**
+     * @notice Helper function for testing to set credits directly
+     * @dev Only for testing purposes
+     */
+    function setCredits(address account, uint256 amount) external onlyAdmin {
+        credits[account] = amount;
     }
 
     // ========= ERC165 Interface Detection for Explorer Compatibility =========

@@ -40,9 +40,10 @@ contract MergingTest is Test {
     function testMergeSuccess() public {
         uint256 initialNextId = ipb.nextTokenId();
 
-        // Expect Merged event
-        vm.expectEmit(true, false, false, false);
-        emit IPB.Merged(initialNextId, child1, child2, child3, child4);
+        // Expect ParcelsMerged event
+        vm.expectEmit(true, true, true, true);
+        uint256[4] memory mergedIds = [child1, child2, child3, child4];
+        emit IPB.ParcelsMerged(mergedIds, playerOne, initialNextId);
 
         // Merge
         vm.prank(playerOne);

@@ -26,8 +26,8 @@ contract ListingTest is Test {
         uint64 duration = 30 days;
         uint256 expiry = uint64(block.timestamp) + duration;
 
-        vm.expectEmit(true, false, false, false);
-        emit IPB.Listed(tokenId, price, expiry);
+        vm.expectEmit(true, true, true, true);
+        emit IPB.ParcelListed(tokenId, playerOne, price, true, expiry);
 
         vm.prank(playerOne);
         ipb.exec(3, abi.encode(tokenId, price, duration, uint256(block.timestamp + 1 hours)));
@@ -45,7 +45,7 @@ contract ListingTest is Test {
         ipb.exec(3, abi.encode(uint256(1), uint120(100e18), uint64(30 days), uint256(block.timestamp + 1 hours)));
 
         vm.expectEmit(true, false, false, false);
-        emit IPB.ListingCancelled(uint256(1));
+        emit IPB.ListingCancelled(uint256(1), playerOne);
 
         vm.prank(playerOne);
         ipb.exec(4, abi.encode(uint256(1)));
@@ -66,7 +66,7 @@ contract ListingTest is Test {
         vm.warp(block.timestamp + 2 days);
 
         vm.expectEmit(true, false, false, false);
-        emit IPB.ListingCancelled(uint256(1));
+        emit IPB.ListingCancelled(uint256(1), playerOne);
 
         vm.prank(buyer); // Anyone
         ipb.exec(4, abi.encode(uint256(1)));

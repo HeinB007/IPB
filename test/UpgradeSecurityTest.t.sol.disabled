@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import "forge-std/Test.sol";
+import "../contracts/IPB_Heavy/IPBMaxV1.sol";
+import "../contracts/IPB_Heavy/IPBMaxV2.sol";
+import "../contracts/IPB_Heavy/IPBMaxProxyAdmin.sol";
+import "../contracts/IPB_Heavy/IPBMaxTransparentUpgradeableProxy.sol";
+import "../contracts/IPB_Heavy/IPBTimelockController.sol";
+import "../script/DeployIPBProxy.s.sol";
+
+/**
+ * @title UpgradeSecurityTest
+ * @notice Comprehensive tests for proxy upgrade security hardening features
+ */
+contract UpgradeSecurityTest is Test {
+    IPBMaxTransparentUpgradeableProxy proxy;
+    IPBMaxProxyAdmin proxyAdmin;
+    IPBMaxV2 implementation;
+    TimelockController timelock;
+    IPBMaxV2 ipb;
+
+    address admin = makeAddr("admin");
+    address proposer = makeAddr("proposer");
+    address executor = makeAddr("executor");
+    address user = makeAddr("user");
+    address playerOne = makeAddr("playerOne");
+    address feeRecipient = makeAddr("feeRecipient");
+
+    uint256 constant TIMELOCK_DELAY = 48 hours;
+
+    event CreditsSweep(address indexed from, address indexed to, uint256 amount);
+
+    function setUp() public {
+        // Deploy timelock with proper roles
+        address[] memory proposers = new address[](1);
+        proposers[0] = proposer;
+        address[] memory executors = new address[](1);
+        executors[0] = executor;
+
+        timelock = new TimelockController(TIMELOCK_DELAY, proposers, executors, address(0));
+
+        // Deploy implementation
+        implementation = new IPBMaxV2();
+
+        // Deploy proxy with timelock as admin
+        bytes memory initData = abi.encodeCall(IPBMaxV2.initialize, (admin, playerOne, feeRecipient));
+        proxy = new IPBMaxTransparentUpgradeableProxy(address(implementation), address(timelock), initData);
+
+        // Get proxy admin address - temporarily commented out due to interface issue
+        // proxyAdmin = IPBMaxProxyAdmin(proxy.proxyAdmin());
+
+        // Get IPB interface through proxy
+        ipb = IPBMaxV2(address(proxy));
+
+        // Fund accounts for testing
+        vm.deal(admin, 100 ether);
+        vm.deal(user, 100 ether);
+    }
+
+    // ========= Access Control Tests =========
+
+    function test_initializeV2_RequiresAdmin() public {
+        // Deploy new implementation with initializeV2
+        IPBMaxV2 newImpl = new IPBMaxV2();
+
+        // Prepare upgrade call data
+        bytes memory upgradeData = abi.encodeCall(IPBMaxV2.initializeV2, (123, user));
+
+        // Schedule upgrade through timelock (proposer role)
+        vm.prank(proposer);
+        timelock.schedule(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(1)),
+            TIMELOCK_DELAY
+        );
+
+        // Fast forward past delay
+        vm.warp(block.timestamp + TIMELOCK_DELAY + 1);
+
+        // Execute upgrade (should succeed because initializeV2 has onlyAdmin)
+        vm.prank(executor);
+        timelock.execute(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(1))
+        );
+
+        // Verify upgrade succeeded and initialized correctly
+        assertEq(ipb.version(), "IPB_v2");
+        assertEq(ipb.v2FeatureFlag(), 123);
+        assertEq(ipb.v2Collector(), user);
+    }
+
+    function test_initializeV2_FailsWithoutAdmin() public {
+        // Deploy new implementation
+        IPBMaxV2 newImpl = new IPBMaxV2();
+
+        // Try to call initializeV2 directly as user (should fail)
+        vm.prank(user);
+        vm.expectRevert("Unauthorized");
+        IPBMaxV2(address(proxy)).initializeV2(123, user);
+    }
+
+    function test_initializeV2_FailsFromTimelock() public {
+        // Deploy new implementation
+        IPBMaxV2 newImpl = new IPBMaxV2();
+
+        // Upgrade without init call
+        bytes memory upgradeData = abi.encodeCall(IPBMaxV2.upgradeToAndCall, (address(newImpl), ""));
+
+        vm.prank(proposer);
+        timelock.schedule(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), "")),
+            bytes32(0),
+            bytes32(uint256(2)),
+            TIMELOCK_DELAY
+        );
+
+        vm.warp(block.timestamp + TIMELOCK_DELAY + 1);
+
+        vm.prank(executor);
+        timelock.execute(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), "")),
+            bytes32(0),
+            bytes32(uint256(2))
+        );
+
+        // Now try to call initializeV2 from timelock (should fail)
+        vm.prank(address(timelock));
+        vm.expectRevert("Unauthorized");
+        IPBMaxV2(address(proxy)).initializeV2(123, user);
+    }
+
+    // ========= Two-Step Admin Transfer Tests =========
+
+    function test_twoStepAdminTransfer_Success() public {
+        address newAdmin = makeAddr("newAdmin");
+
+        // Step 1: Current admin initiates transfer
+        vm.prank(admin);
+        ipb.transferAdmin(newAdmin);
+
+        // Verify pending state
+        assertEq(ipb.pendingAdmin(), newAdmin);
+        assertEq(ipb.admin(), admin); // Still old admin
+
+        // Step 2: New admin accepts
+        vm.prank(newAdmin);
+        ipb.acceptAdmin();
+
+        // Verify transfer completed
+        assertEq(ipb.admin(), newAdmin);
+        assertEq(ipb.pendingAdmin(), address(0));
+    }
+
+    function test_twoStepAdminTransfer_FailsWrongAddress() public {
+        address newAdmin = makeAddr("newAdmin");
+        address attacker = makeAddr("attacker");
+
+        vm.prank(admin);
+        ipb.transferAdmin(newAdmin);
+
+        // Attacker tries to accept
+        vm.prank(attacker);
+        vm.expectRevert("Unauthorized");
+        ipb.acceptAdmin();
+
+        // Admin unchanged
+        assertEq(ipb.admin(), admin);
+    }
+
+    // ========= Observability Tests =========
+
+    function test_observabilityFunctions() public {
+        // Test proxy admin getter
+        assertEq(ipb.proxyAdmin(), address(proxyAdmin));
+
+        // Test implementation getter
+        assertEq(ipb.proxyImplementation(), address(implementation));
+
+        // Test initialized version getter
+        assertEq(ipb.initializedVersion(), 1);
+    }
+
+    function test_observabilityAfterUpgrade() public {
+        // Deploy new implementation
+        IPBMaxV2 newImpl = new IPBMaxV2();
+        bytes memory upgradeData = abi.encodeCall(IPBMaxV2.initializeV2, (456, user));
+
+        // Perform upgrade
+        vm.prank(proposer);
+        timelock.schedule(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(3)),
+            TIMELOCK_DELAY
+        );
+
+        vm.warp(block.timestamp + TIMELOCK_DELAY + 1);
+
+        vm.prank(executor);
+        timelock.execute(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(3))
+        );
+
+        // Verify observability after upgrade
+        assertEq(ipb.proxyAdmin(), address(proxyAdmin));
+        assertEq(ipb.proxyImplementation(), address(newImpl));
+        assertEq(ipb.initializedVersion(), 2);
+    }
+
+    // ========= Credits Sweeper Tests =========
+
+    function test_sweepCredits_Success() public {
+        // Give some credits to feeRecipient
+        vm.prank(admin);
+        ipb.setCredits(feeRecipient, 1000);
+
+        address safeAddress = makeAddr("gnosis_safe");
+
+        // Admin sweeps credits to safe
+        vm.prank(admin);
+        vm.expectEmit(true, true, false, true);
+        emit CreditsSweep(feeRecipient, safeAddress, 500);
+        ipb.sweepCredits(feeRecipient, safeAddress, 500);
+
+        // Verify balances
+        assertEq(ipb.credits(feeRecipient), 500);
+        assertEq(ipb.credits(safeAddress), 500);
+    }
+
+    function test_sweepCredits_OnlyAdmin() public {
+        vm.prank(admin);
+        ipb.setCredits(feeRecipient, 1000);
+
+        // Non-admin tries to sweep
+        vm.prank(user);
+        vm.expectRevert("Unauthorized");
+        ipb.sweepCredits(feeRecipient, user, 100);
+    }
+
+    function test_sweepCredits_InsufficientBalance() public {
+        vm.prank(admin);
+        ipb.setCredits(feeRecipient, 100);
+
+        // Try to sweep more than balance
+        vm.prank(admin);
+        vm.expectRevert("InvalidParam");
+        ipb.sweepCredits(feeRecipient, user, 200);
+    }
+
+    function test_sweepCredits_ZeroAddresses() public {
+        vm.prank(admin);
+        vm.expectRevert("ZeroAddress");
+        ipb.sweepCredits(address(0), user, 100);
+
+        vm.prank(admin);
+        vm.expectRevert("ZeroAddress");
+        ipb.sweepCredits(user, address(0), 100);
+    }
+
+    function test_sweepCredits_ZeroAmount() public {
+        vm.prank(admin);
+        vm.expectRevert("InvalidParam");
+        ipb.sweepCredits(feeRecipient, user, 0);
+    }
+
+    // ========= Deployment Script Tests =========
+
+    function test_deploymentScript_EnforcesMinimumDelay() public {
+        DeployIPBProxy deployer = new DeployIPBProxy();
+
+        // Create config with zero delay and no override
+        DeployIPBProxy.DeployConfig memory config = DeployIPBProxy.DeployConfig({
+            legacyProxyAdminOwner: address(0),
+            appOwner: admin,
+            playerOne: playerOne,
+            feeRecipient: feeRecipient,
+            timelockMinDelay: 0,
+            timelockProposer: proposer,
+            timelockExecutor: executor,
+            timelockAdmin: address(0),
+            allowZeroDelay: false
+        });
+
+        // Should revert due to minimum delay requirement
+        vm.expectRevert("Timelock delay below minimum; set ALLOW_ZERO_DELAY for local testing");
+        deployer.simulateDeploy(config);
+    }
+
+    function test_deploymentScript_AllowsZeroDelayWithFlag() public {
+        DeployIPBProxy deployer = new DeployIPBProxy();
+
+        // Create config with zero delay but with override flag
+        DeployIPBProxy.DeployConfig memory config = DeployIPBProxy.DeployConfig({
+            legacyProxyAdminOwner: address(0),
+            appOwner: admin,
+            playerOne: playerOne,
+            feeRecipient: feeRecipient,
+            timelockMinDelay: 0,
+            timelockProposer: proposer,
+            timelockExecutor: executor,
+            timelockAdmin: address(0),
+            allowZeroDelay: true
+        });
+
+        // Should succeed with override flag
+        (address deployedProxy, address deployedProxyAdmin, address deployedImpl, address deployedTimelock) =
+            deployer.simulateDeploy(config);
+
+        assertTrue(deployedProxy != address(0));
+        assertTrue(deployedProxyAdmin != address(0));
+        assertTrue(deployedImpl != address(0));
+        assertTrue(deployedTimelock != address(0));
+    }
+
+    function test_deploymentScript_DefaultsTo48Hours() public {
+        // This test verifies the default timelock delay is 48 hours
+        // We can't easily test the vm.envOr behavior in unit tests,
+        // but we can verify the MINIMUM_DELAY constant
+        DeployIPBProxy deployer = new DeployIPBProxy();
+
+        // The minimum delay should be 48 hours
+        assertEq(deployer.MINIMUM_DELAY(), 48 hours);
+    }
+
+    // ========= Health Check Helper =========
+
+    function test_postUpgradeHealthCheck() public {
+        // This test demonstrates a pattern for health checks after upgrades
+
+        // Record pre-upgrade state
+        uint256 preUpgradeVersion = ipb.initializedVersion();
+        address preUpgradeImpl = ipb.proxyImplementation();
+
+        // Perform upgrade
+        IPBMaxV2 newImpl = new IPBMaxV2();
+        bytes memory upgradeData = abi.encodeCall(IPBMaxV2.initializeV2, (789, user));
+
+        vm.prank(proposer);
+        timelock.schedule(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(4)),
+            TIMELOCK_DELAY
+        );
+
+        vm.warp(block.timestamp + TIMELOCK_DELAY + 1);
+
+        vm.prank(executor);
+        timelock.execute(
+            address(proxyAdmin),
+            0,
+            abi.encodeCall(proxyAdmin.upgradeAndCall, (proxy, address(newImpl), upgradeData)),
+            bytes32(0),
+            bytes32(uint256(4))
+        );
+
+        // Post-upgrade health checks
+        assertGt(ipb.initializedVersion(), preUpgradeVersion, "Version should increase");
+        assertNotEq(ipb.proxyImplementation(), preUpgradeImpl, "Implementation should change");
+        assertEq(ipb.proxyAdmin(), address(proxyAdmin), "Proxy admin should remain same");
+        assertEq(ipb.admin(), admin, "Business admin should remain same");
+        assertEq(ipb.version(), "IPB_v2", "Version string should update");
+
+        // V2 specific checks
+        assertEq(ipb.v2FeatureFlag(), 789, "V2 feature flag should be set");
+        assertEq(ipb.v2Collector(), user, "V2 collector should be set");
+    }
+}

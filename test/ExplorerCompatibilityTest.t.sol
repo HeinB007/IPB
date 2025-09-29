@@ -2,15 +2,16 @@
 pragma solidity 0.8.28;
 
 import "forge-std/Test.sol";
-import "../contracts/IPB_Heavy/IPBMax.sol";
+import "../contracts/IPB_Heavy/IPBMaxV2.sol";
 
 contract ExplorerCompatibilityTest is Test {
-    IPB public ipb;
+    IPBMaxV2 public ipb;
     address public playerOne = address(0x1);
     address public feeRecipient = address(0x2);
 
     function setUp() public {
-        ipb = new IPB(playerOne, feeRecipient);
+        ipb = new IPBMaxV2();
+        ipb.initialize(address(this), playerOne, feeRecipient);
     }
 
     function test_supportsInterface() public view {

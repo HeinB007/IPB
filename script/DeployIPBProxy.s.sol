@@ -25,7 +25,7 @@ import {TimelockController} from "../contracts/IPB_Heavy/IPBTimelockController.s
 contract DeployIPBProxy is Script {
     bytes32 internal constant _ADMIN_SLOT = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
     bytes32 internal constant _IMPLEMENTATION_SLOT = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
-    uint256 internal constant MINIMUM_DELAY = 48 hours;
+    uint256 public constant MINIMUM_DELAY = 48 hours;
 
     struct DeployConfig {
         address legacyProxyAdminOwner;
@@ -49,7 +49,7 @@ contract DeployIPBProxy is Script {
             appOwner: vm.envOr("APP_OWNER", address(0)),
             playerOne: vm.envOr("PLAYER_ONE", address(0)),
             feeRecipient: vm.envOr("FEE_RECIPIENT", address(0)),
-            timelockMinDelay: vm.envOr("TIMELOCK_MIN_DELAY", uint256(0)),
+            timelockMinDelay: vm.envOr("TIMELOCK_MIN_DELAY", uint256(48 hours)),
             timelockProposer: vm.envOr("TIMELOCK_PROPOSER", address(0)),
             timelockExecutor: vm.envOr("TIMELOCK_EXECUTOR", address(0)),
             timelockAdmin: vm.envOr("TIMELOCK_ADMIN", address(0)),

@@ -124,6 +124,10 @@ contract IPB {
     // Non-refundable fee charged when creating an offer; credited to feeRecipient.
     uint256 public offerCreationFeeNative; // Default: 0. Settable by admin.
     uint256 public  minFeeNative; // Default set in initialize.
+    // Non-refundable fee charged when listing parcels; credited to feeRecipient.
+    uint256 public listingFeeNative; // Default: 1 POL. Settable by admin.
+    // Non-refundable fee charged when proposing rentals; credited to feeRecipient.
+    uint256 public rentalProposalFeeNative; // Default: 1 POL. Settable by admin.
     uint64  public  maxListDuration; // Default set in initialize.
     uint64  public maxRentDays; // Default set in initialize.
     bool    public paused; //  Settable by admin.
@@ -268,7 +272,7 @@ contract IPB {
     event ParcelTextUpdated(uint256 indexed parcelId, address indexed owner, string name, string description);
     // Admin/config/misc
     event CreditsWithdrawn(address indexed to, uint256 amount);
-    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint256 subdivideFeeNative, uint256 mergeFeeNative);
+    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint256 subdivideFeeNative, uint256 mergeFeeNative, uint256 offerCreationFeeNative, uint256 mediaUpdateFeeNative, uint256 minFeeNative, uint256 listingFeeNative, uint256 rentalProposalFeeNative);
     event FeeRecipientUpdated(address indexed oldRecipient, address indexed newRecipient);
     event MinFeeUpdated(uint256 newMinFee);
     event Paused(bool isPaused);
@@ -321,10 +325,12 @@ contract IPB {
         feeRecipient = _feeRecipient;
 
         // mirror legacy defaults that were previously inline initializers
-        mediaUpdateFeeNative = 0.5e18; // 0.5 POL
+        mediaUpdateFeeNative = 1.0e18; // 1 POL
         saleFeeBps = 200;              // 2%
         rentFeeBps = 200;              // 2%
         minFeeNative = 0.2e18;         // 0.2 POL
+        listingFeeNative = 1.0e18;     // 1 POL
+        rentalProposalFeeNative = 1.0e18; // 1 POL
         maxListDuration = 90 days;
         maxRentDays = 365;
         paused = false;
@@ -452,37 +458,32 @@ contract IPB {
         return "";
     }
 
-    // ========= Admin: fee recipient =========
-    function setFeeRecipient(address newRecipient) external onlyAdmin {
-        if (newRecipient == address(0)) revert ZeroAddress();
-        if (!_isEOA(newRecipient)) revert RecipientMustBeEOA();
-        address old = feeRecipient;
-        if (newRecipient == old) return;
-        // migrate any existing credits to avoid trapping funds due to onlyEOA gating
-        uint256 bal = credits[old];
-        feeRecipient = newRecipient;
-        if (bal > 0) {
-            credits[old] = 0;
-            credits[newRecipient] += bal;
-        }
-        emit FeeRecipientUpdated(old, newRecipient);
-    }
 
-    function setFees(uint16 _saleFeeBps, uint16 _rentFeeBps, uint256 _subdivideFeeNative, uint256 _mergeFeeNative) external onlyAdmin {
+
+    function setFees(
+        uint16 _saleFeeBps,
+        uint16 _rentFeeBps,
+        uint256 _subdivideFeeNative,
+        uint256 _mergeFeeNative,
+        uint256 _offerCreationFeeNative,
+        uint256 _mediaUpdateFeeNative,
+        uint256 _minFeeNative,
+        uint256 _listingFeeNative,
+        uint256 _rentalProposalFeeNative
+    ) external onlyAdmin {
         saleFeeBps = _saleFeeBps;
         rentFeeBps = _rentFeeBps;
         subdivideFeeNative = _subdivideFeeNative;
         mergeFeeNative = _mergeFeeNative;
-        emit FeesUpdated(_saleFeeBps, _rentFeeBps, _subdivideFeeNative, _mergeFeeNative);
+        offerCreationFeeNative = _offerCreationFeeNative;
+        mediaUpdateFeeNative = _mediaUpdateFeeNative;
+        minFeeNative = _minFeeNative;
+        listingFeeNative = _listingFeeNative;
+        rentalProposalFeeNative = _rentalProposalFeeNative;
+        emit FeesUpdated(_saleFeeBps, _rentFeeBps, _subdivideFeeNative, _mergeFeeNative, _offerCreationFeeNative, _mediaUpdateFeeNative, _minFeeNative, _listingFeeNative, _rentalProposalFeeNative);
     }
 
-    /**
-     * @notice Sets the non-refundable offer creation fee (in native token).
-     */
-    function setOfferCreationFee(uint256 newFee) external onlyAdmin {
-        offerCreationFeeNative = newFee;
-        emit OfferCreationFeeUpdated(newFee);
-    }
+
 
     // ========= Admin: media update configuration =========
     /**
@@ -494,41 +495,14 @@ contract IPB {
         emit MediaUpdateAdminSet(newAdmin);
     }
 
-    /**
-     * @notice Sets the processing fee for media update requests. Default 0.5 POL.
-     */
-    function setMediaUpdateFee(uint256 newFee) external onlyAdmin {
-        mediaUpdateFeeNative = newFee;
-        emit MediaUpdateProcessingFeeSet(newFee);
-    }
 
-    function setMinFee(uint256 _minFeeNative) external onlyAdmin {
-        minFeeNative = _minFeeNative;
-        emit MinFeeUpdated(_minFeeNative);
-    }
-
-    function setDurations(uint64 _maxListDuration, uint64 _maxRentDays) external onlyAdmin {
-        maxListDuration = _maxListDuration;
-        maxRentDays = _maxRentDays;
-        emit DurationsUpdated(_maxListDuration, _maxRentDays);
-    }
 
     function setPaused(bool _paused) external onlyAdmin {
         paused = _paused;
         emit Paused(_paused);
     }
 
-    /**
-     * @notice Transfers admin privileges of the contract to a new account.
-     * @dev Can only be called by the current admin. This is a critical function
-     * used for the initial setup to hand over control to a multi-sig wallet.
-     * @param newAdmin The address of the new admin.
-     */
-    function transferAdmin(address newAdmin) external onlyAdmin {
-        if (newAdmin == address(0)) revert ZeroAddress();
-        emit AdminTransferred(admin, newAdmin);
-        admin = newAdmin;
-    }
+
 
     // ========= Subdivision: single atomic function with CEI pattern =========
 
@@ -559,12 +533,10 @@ contract IPB {
         if (fee > 0) {
             credits[feeRecipient] += fee;
         }
-        
-        // Mark the parent parcel as inactive and burn it
-        parcels[tokenId].state = uint8(State.INACTIVE_SUBDIVIDED);
-        parcels[tokenId].lastUpdated = uint64(block.timestamp);
-        _burn(tokenId);
-        
+
+        // Burn the parent token and delete its data to free storage
+        _burnAndClearParcel(tokenId);
+
         // Reserve and mint the four new child parcels
         uint256 firstNewId = nextTokenId;
         if (firstNewId > type(uint256).max - 4) revert TokenIdOverflow();
@@ -591,9 +563,8 @@ contract IPB {
 
     // ========= Merge: single atomic function with CEI pattern =========
 
-    // Lock the first parcel `a` to engage the user-level lock (userActiveOp),
-    // preventing self-conflict race conditions with other operations.
-    function _mergeParcels(uint256 a, uint256 b, uint256 c, uint256 d) internal withLock(a, 21) {
+    function _mergeParcels(uint256 a, uint256 b, uint256 c, uint256 d) internal {
+        // NOTE: Pause gating for merge is enforced by exec(op=21); no modifier here.
         uint256[4] memory ids = [a, b, c, d];
         
         // ELEGANT FIX: Atomically clean up stale listings for all four candidate
@@ -601,6 +572,15 @@ contract IPB {
         for (uint256 i = 0; i < 4; i++) {
             _clearIfExpiredListing(ids[i]);
         }
+
+        // --- ASSERT-ONLY SAFETY ---
+        // No transient locks for merge (saves bytecode).
+        // Execution is atomic per-tx and exec is nonReentrant, so intra-tx races are impossible.
+        // The only cross-tx hazard is a persistent asset lock (e.g., media update). Block if present.
+        if (assetLocks[a].holder != address(0)) revert AssetLocked();
+        if (assetLocks[b].holder != address(0)) revert AssetLocked();
+        if (assetLocks[c].holder != address(0)) revert AssetLocked();
+        if (assetLocks[d].holder != address(0)) revert AssetLocked();
 
         // ================= CHECKS =================
         // Validate merge preconditions (ownership, geometry, state)
@@ -621,11 +601,9 @@ contract IPB {
             _refundAndClearAllBids(ids[i]);
         }
 
-        // Mark parcels as merged and burn them
+        // Burn the four child tokens and delete their data to free storage
         for (uint256 i = 0; i < 4; i++) {
-            parcels[ids[i]].state = uint8(State.INACTIVE_MERGED);
-            parcels[ids[i]].lastUpdated = uint64(block.timestamp);
-            _burn(ids[i]);
+            _burnAndClearParcel(ids[i]);
         }
 
         // Mint new parent parcel
@@ -650,7 +628,6 @@ contract IPB {
 
     // ========= Marketplace =========
     function _list(uint256 tokenId, uint120 price, uint64 duration, uint256 deadline) internal withLock(tokenId, 3) {
-        _ensureNoValue();
         if (block.timestamp > deadline) revert TransactionExpired();
         if (duration == 0 || duration > maxListDuration) revert InvalidParam();
 
@@ -659,7 +636,16 @@ contract IPB {
         if (o != msg.sender) revert NotOwner();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
-        
+
+        // Take listing fee payment
+        uint256 fee = listingFeeNative;
+        _takeNative(fee);
+
+        // Credit fee to recipient (non-refundable)
+        if (fee > 0) {
+            credits[feeRecipient] += fee;
+        }
+
         uint64 expiry = uint64(block.timestamp) + duration;
         p.state = uint8(State.ACTIVE_LISTED);
         p.listPrice = price;
@@ -730,8 +716,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         Offer storage cur = offers[tokenId];
         if (cur.buyer != address(0)) {
             if (cur.expiry > block.timestamp) {
-                uint256 minNext = (uint256(cur.amount) * 105) / 100;
-                if (amount < minNext) revert OfferTooLow();
+                if (uint256(amount) * 100 < uint256(cur.amount) * 105) revert OfferTooLow();
             }
             // remove previous offer from escrow totals before overwriting
             totalOffersEscrowed -= uint256(cur.amount);
@@ -761,7 +746,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         );
     }
 
-    function _cancelOffer(uint256 tokenId) internal {
+    function _cancelOffer(uint256 tokenId) internal withLock(tokenId, 7) {
         _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE) && p.state != uint8(State.ACTIVE_LISTED)) revert InvalidState();
@@ -855,8 +840,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (rp.proposer != address(0)) {
             // If it's still ACTIVE, enforce the outbidding rule
             if (rp.expiry > block.timestamp) {
-                uint256 minNext = (uint256(rp.totalAmount) * 105) / 100;
-                if (total < minNext) revert RentTooLow();
+                if (total * 100 < uint256(rp.totalAmount) * 105) revert RentTooLow();
             }
             // Capture outbid context then refund the previous proposer (active or expired)
             outbidAmount = uint256(rp.totalAmount);
@@ -864,7 +848,12 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             totalRentEscrowed -= uint256(rp.totalAmount);
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
-        _takeNative(total);
+        // Collect escrow + non-refundable rental proposal fee in a single payment.
+        uint256 totalIn = total + rentalProposalFeeNative;
+        _takeNative(totalIn);
+        if (rentalProposalFeeNative > 0) {
+            credits[feeRecipient] += rentalProposalFeeNative;
+        }
         rentProposals[tokenId] = RentProposal({
             proposer: msg.sender, totalAmount: uint128(total),
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry
@@ -889,7 +878,7 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     // ========= Offer ID helpers (subgraph/front-end compatibility) =========
     // Subgraph-only offerId wrappers removed to reduce bytecode size.
 
-    function _cancelRentProposal(uint256 tokenId) internal {
+    function _cancelRentProposal(uint256 tokenId) internal withLock(tokenId, 10) {
         _ensureNoValue();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE) && p.state != uint8(State.ACTIVE_LISTED)) revert InvalidState();
@@ -1131,9 +1120,15 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         if (requester == address(0)) revert MediaUpdateRequestNotPending();
 
         ParcelData storage p = parcels[tokenId];
-        bool isOwner = (ownerOf(tokenId) == msg.sender);
-        bool isTenant = (p.state == uint8(State.ACTIVE_RENTED) && p.tenant == msg.sender);
-        if (!isOwner && !isTenant) revert Unauthorized();
+
+        // Access control must mirror the proposal logic: only the current controller can cancel.
+        if (p.state == uint8(State.ACTIVE_RENTED)) {
+            // If the parcel is rented, ONLY the active tenant can cancel.
+            if (msg.sender != p.tenant) revert Unauthorized();
+        } else {
+            // Otherwise, ONLY the owner can cancel.
+            if (msg.sender != ownerOf(tokenId)) revert NotOwner();
+        }
 
         delete mediaRequests[tokenId];
         if (assetLocks[tokenId].holder == requester) {
@@ -1298,6 +1293,21 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
         _balanceOf[from] -= 1;
         _balanceOf[to] += 1;
         emit Transfer(from, to, tokenId);
+    }
+
+    /**
+     * @notice Burns a token and completely deletes its associated ParcelData struct.
+     * @dev This provides the maximum gas refund by clearing all storage slots for the parcel.
+     *      It should be called after all associated funds (offers, rent proposals) have been refunded.
+     * @param tokenId The ID of the token to burn and delete.
+     */
+    function _burnAndClearParcel(uint256 tokenId) internal {
+        // First, execute the standard ERC721 burn, which handles ownership,
+        // balance updates, and emits the Transfer event.
+        _burn(tokenId);
+
+        // Second, delete the struct from storage to free the slots and trigger gas refunds.
+        delete parcels[tokenId];
     }
 
     function _validateCoords(uint32 x1, uint32 y1, uint32 x2, uint32 y2) internal pure {

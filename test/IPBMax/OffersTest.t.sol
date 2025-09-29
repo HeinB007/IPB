@@ -27,8 +27,8 @@ contract OffersTest is Test {
         uint128 amount = 50e18;
         uint64 expiry = uint64(block.timestamp + 2 days);
 
-        vm.expectEmit(true, false, false, false);
-        emit IPB.OfferMade(tokenId, buyer, amount, 0, expiry);
+        vm.expectEmit(true, true, true, true);
+        emit IPB.OfferMade(tokenId, buyer, playerOne, amount, expiry, 0, 0, feeRecipient);
 
         vm.prank(buyer);
         ipb.exec(6, abi.encode(tokenId, amount, expiry, uint256(block.timestamp + 1 hours)));
@@ -73,7 +73,7 @@ contract OffersTest is Test {
         uint256 initialCredits = ipb.credits(buyer);
 
         vm.expectEmit(true, false, false, false);
-        emit IPB.OfferCancelled(uint256(1), buyer, 50e18);
+        emit IPB.OfferCancelled(uint256(1), buyer);
 
         vm.prank(buyer);
         ipb.exec(7, abi.encode(uint256(1)));
@@ -94,7 +94,7 @@ contract OffersTest is Test {
         uint256 initialCredits = ipb.credits(buyer);
 
         vm.expectEmit(true, false, false, false);
-        emit IPB.OfferCancelled(uint256(1), buyer, 50e18);
+        emit IPB.OfferCancelled(uint256(1), buyer);
 
         vm.prank(playerOne);
         ipb.exec(7, abi.encode(uint256(1)));
@@ -114,7 +114,7 @@ contract OffersTest is Test {
         uint256 initialCredits = ipb.credits(buyer);
 
         vm.expectEmit(true, false, false, false);
-        emit IPB.OfferCancelled(uint256(1), buyer, 50e18);
+        emit IPB.OfferCancelled(uint256(1), buyer);
 
         vm.prank(playerOne);
         ipb.exec(7, abi.encode(uint256(1)));

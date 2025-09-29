@@ -27,9 +27,10 @@ contract SubdivisionTest is Test {
         uint256 parentId = 1;
         uint256 initialNextId = ipb.nextTokenId();
 
-        // Expect Subdivided event
-        vm.expectEmit(true, false, false, false);
-        emit IPB.Subdivided(parentId, initialNextId, initialNextId + 1, initialNextId + 2, initialNextId + 3);
+        // Expect ParcelSubdivided event
+        vm.expectEmit(true, true, true, true);
+        uint256[4] memory childIds = [initialNextId, initialNextId + 1, initialNextId + 2, initialNextId + 3];
+        emit IPB.ParcelSubdivided(parentId, playerOne, childIds);
 
         // Subdivide
         vm.prank(playerOne);

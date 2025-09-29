@@ -22,7 +22,9 @@
       "Bash(/Users/heinbezuidenhout/.foundry/bin/forge clean)",
       "Bash(/Users/heinbezuidenhout/.foundry/bin/forge compile contracts/IPB_Heavy/IPBMax.sol)",
       "Bash(/Users/heinbezuidenhout/.foundry/bin/forge test --match-path \"test/invariants/**/*.t.sol\" -vv)",
-      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ExplorerCompatibilityTest -vv)"
+      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ExplorerCompatibilityTest -vv)",
+      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge build --contracts contracts/IPB_Heavy/IPBMaxV1.sol)",
+      "Bash(/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract MediaUpdate -vv)"
     ],
     "deny": [],
     "ask": []

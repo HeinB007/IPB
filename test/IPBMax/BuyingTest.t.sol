@@ -31,8 +31,8 @@ contract BuyingTest is Test {
         uint256 initialSellerCredits = ipb.credits(playerOne);
         uint256 initialFeeRecipientCredits = ipb.credits(feeRecipient);
 
-        vm.expectEmit(true, true, false, false);
-        emit IPB.Purchased(tokenId, playerOne, buyer, 100e18, 20e18); // fee = minFeePOL =20e18
+        vm.expectEmit(true, true, true, true);
+        emit IPB.ParcelSold(tokenId, playerOne, buyer, 100e18);
 
         vm.prank(buyer, buyer);
         ipb.exec{value: 100e18}(5, abi.encode(tokenId, maxPrice, uint256(block.timestamp + 1 hours)));

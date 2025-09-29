@@ -4,7 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Core Contract
 
-The primary focus of this codebase is `contracts/IPB_Heavy/IPBMax.sol` - an Interplanetary Billboard smart contract that implements a coordinate-based parcel system with state transitions, rentals, sales, and geometric operations.
+The primary focus of this codebase is `contracts/IPB_Heavy/IPBMaxV1.sol` - an Interplanetary Billboard smart contract that implements a coordinate-based parcel system with state transitions, rentals, sales, and geometric operations.
+It is the implementation contract for a transparent proxy contract 'contracts/IPB_Heavy/IPBMaxTransparentUpgradeableProxy.sol' which is controlled by 'contracts/IPB_Heavy/IPBMaxProxyAdmin.sol' which is executed by 'contracts/IPB_Heavy/IPBTimelockController.sol'
+which is called by a gnosis safe multi sig that has 5 signatures , requires 3 of 5 and is called from multiple hardware wallets .
+
+We are still in development nothing is on main net yet.
 
 ## Essential Commands
 
@@ -15,6 +19,24 @@ Foundry is installed at `/Users/heinbezuidenhout/.foundry/bin/forge` - use the f
 ```bash
 /Users/heinbezuidenhout/.foundry/bin/forge build
 /Users/heinbezuidenhout/.foundry/bin/forge compile
+/Users/heinbezuidenhout/.foundry/bin/forge clean  # Clean build artifacts
+```
+
+### Automated Test Runner
+The codebase includes a comprehensive test runner script for invariant tests:
+
+```bash
+# Run all invariant tests with detailed reporting
+./test/InvariantGpt/RunAllInvariants.sh
+
+# Run specific categories
+./test/InvariantGpt/RunAllInvariants.sh geometry
+./test/InvariantGpt/RunAllInvariants.sh state
+./test/InvariantGpt/RunAllInvariants.sh marketplace
+
+# With additional options
+./test/InvariantGpt/RunAllInvariants.sh -g -v accounting  # Gas reporting + verbose
+./test/InvariantGpt/RunAllInvariants.sh --profile all     # Use invariant profile
 ```
 
 ### Running Tests
@@ -24,9 +46,11 @@ Foundry is installed at `/Users/heinbezuidenhout/.foundry/bin/forge` - use the f
 /Users/heinbezuidenhout/.foundry/bin/forge test -vv
 ```
 
-#### Invariant Tests (Primary Focus)
+#### Invariant Tests (Primary Focus - Two Testing Frameworks)
+
+**Main Invariant Tests (test/invariants/)**:
 ```bash
-# All invariant tests
+# All current invariant tests (16 implemented)
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/invariants/**/*.t.sol" -vv
 
 # Specific categories
@@ -36,6 +60,32 @@ Foundry is installed at `/Users/heinbezuidenhout/.foundry/bin/forge` - use the f
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/invariants/state/*.t.sol" -vv
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/invariants/transactional/*.t.sol" -vv
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/invariants/system/*.t.sol" -vv
+```
+
+**Extended Invariant Tests (test/InvariantGpt/)**:
+```bash
+# Alternative test framework with additional categories
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/**/*.t.sol" -vv
+
+# InvariantGpt specific categories
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/accounting/*.t.sol" -vv
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/erc721/*.t.sol" -vv
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/events/*.t.sol" -vv
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/locking/*.t.sol" -vv
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/marketplace/*.t.sol" -vv
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/InvariantGpt/pause/*.t.sol" -vv
+```
+
+#### Other Important Tests
+```bash
+# ERC721 Explorer compatibility
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ExplorerCompatibilityTest -vv
+
+# Concurrency and locking tests
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ConcurrencyControlTest -vv
+
+# Pause mode functionality
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract PauseModeTest -vv
 ```
 
 #### Single Test Contract
@@ -63,6 +113,10 @@ Foundry is installed at `/Users/heinbezuidenhout/.foundry/bin/forge` - use the f
 
 # Custom fuzz runs
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-contract "TestName" --fuzz-runs 1000
+
+# Use specific profiles
+/Users/heinbezuidenhout/.foundry/bin/forge test --profile invariant --match-path "test/invariants/**/*.t.sol"
+/Users/heinbezuidenhout/.foundry/bin/forge test --profile deep --match-contract "TestName"  # Intensive testing
 ```
 
 ## Contract Architecture
@@ -116,18 +170,35 @@ The codebase uses a sophisticated invariant testing framework with:
 - **Transactional**: Fee conservation and token supply
 
 ### Testing Profiles
+The foundry.toml defines multiple testing profiles:
+
 ```toml
 [profile.default.fuzz]
 runs = 256
+max_test_rejects = 65536
 
 [profile.invariant]
 invariant_runs = 256
 invariant_depth = 128
+invariant_call_override = false
 
-[profile.deep]
+[profile.deep]  # For intensive testing
 invariant_runs = 1024
 invariant_depth = 256
+fuzz_runs = 1024
+
+[profile.proxy]  # For proxy-specific tests
+test = "test/transparentProxy"
+ignore = ["contracts/IPB_Heavy/IPBMax_Imp1.sol"]
 ```
+
+### Test Framework Architecture
+The codebase contains two parallel invariant testing frameworks:
+
+1. **`test/invariants/`** - Main framework with 16 implemented invariants organized into 6 categories
+2. **`test/InvariantGpt/`** - Extended framework with additional categories and the comprehensive RunAllInvariants.sh script
+
+Both frameworks use the Handler pattern for state tracking and fuzzing.
 
 ## Important Implementation Notes
 
@@ -157,7 +228,31 @@ invariant_depth = 256
 
 ## File Structure Priority
 
-- **Primary**: `contracts/IPB_Heavy/IPBMax.sol` (99% of focus)
-- **Testing**: `test/invariants/` directory structure
-- **Configuration**: `foundry.toml` for test parameters
-- **Documentation**: `test/runTests.md` for detailed test commands
+- **Primary Contract**: `contracts/IPB_Heavy/IPBMax.sol` (main focus - 99% of work)
+- **Testing Frameworks**:
+  - `test/invariants/` - Main invariant tests (16 implemented)
+  - `test/InvariantGpt/` - Extended test framework with automated runner
+  - `test/InvariantGpt/RunAllInvariants.sh` - Comprehensive test runner script
+- **Configuration**: `foundry.toml` - Foundry profiles and test parameters
+- **Documentation**:
+  - `test/runTests.md` - Detailed test command reference
+  - `test/InvariantGpt/InvariantChecklist.md` - Test coverage tracking
+- **Scripts**: Deployment scripts for mainnet/testnet in root directory
+
+## Quick Start Commands
+
+For new Claude instances, start with these essential commands:
+
+```bash
+# Build the project
+/Users/heinbezuidenhout/.foundry/bin/forge build
+
+# Run all main invariant tests
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-path "test/invariants/**/*.t.sol" -vv
+
+# Run automated test suite with reporting
+./test/InvariantGpt/RunAllInvariants.sh
+
+# Test explorer compatibility (important for current branch)
+/Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ExplorerCompatibilityTest -vv
+```
