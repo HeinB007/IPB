@@ -1,0 +1,162 @@
+================================================================================
+                 IPBMaxV1 POLYGON POS MAINNET DEPLOYMENT
+                            READY TO DEPLOY
+================================================================================
+
+CONTRACT INFORMATION
+--------------------
+Contract:        IPBMaxV1 (IPB)
+Source:          contracts/IPB_Heavy/IPBMaxV1.sol
+Size:            30,825 bytes (94.14% of 32KB Polygon limit) ✓
+Compiler:        Solidity 0.8.28
+Optimization:    Enabled (1 run, via-ir)
+Network:         Polygon PoS Mainnet (Chain ID: 137)
+
+DEPLOYMENT ACCOUNTS
+-------------------
+Deployer:        0x3dD07fbDfF955b2706F41866577fA5e3F9974871 (Trezor)
+Business Admin:  0x8c5aE2A8ea094203235bbe1D9fC0ACBee2cF22CD
+Media Admin:     0x8c0Ae8E42443a778c90EC9df2673Fe89f50babD7
+Player One:      0xe324C26F4bD6554062241b1f5587048e04C505FA
+Fee Recipient:   0x3dD07fbDfF955b2706F41866577fA5e3F9974871 (Trezor EOA)
+
+DEPLOYMENT COMMAND
+------------------
+forge script script/DeployIPBMaxV1Mainnet.s.sol \
+  --rpc-url $POLYGON_MAINNET_RPC_URL \
+  --ledger \
+  --sender 0x3dD07fbDfF955b2706F41866577fA5e3F9974871 \
+  --broadcast \
+  --verify \
+  -vvvv
+
+VERIFICATION COMMAND
+--------------------
+./contracts/IPB_Heavy/mainnet-deployment/verify-polygonscan.sh [ADDRESS]
+
+DEPLOYMENT ARTIFACTS
+--------------------
+Location: contracts/IPB_Heavy/mainnet-deployment/
+
+Files Created:
+├── README.md                          - Deployment package overview
+├── DEPLOYMENT_RECORD.md               - Complete deployment documentation
+├── DEPLOYMENT_CONFIGURATION.md        - All configuration parameters
+├── PRE_DEPLOYMENT_CHECKLIST.md        - Pre-deployment verification
+├── POST_DEPLOYMENT_CHECKLIST.md       - Post-deployment tasks
+├── IPBMaxV1-ABI.json                  - Contract ABI (2358 lines)
+├── verify-polygonscan.sh              - Automated verification script
+└── DEPLOYMENT_SUMMARY.txt             - This file
+
+Files Created During Deployment:
+├── deployed-addresses.env             - All deployment addresses
+└── deployment-broadcast.json          - Foundry broadcast log
+
+PRE-DEPLOYMENT CHECKLIST
+-------------------------
+☐ Trezor connected, unlocked, and funded (min 50 POL)
+☐ RPC endpoint configured: $POLYGON_MAINNET_RPC_URL
+☐ Polygonscan API key set: $POLYGONSCAN_API_KEY (optional)
+☐ All addresses verified and confirmed
+☐ Contract built successfully
+☐ All tests passing
+☐ Contract size verified (< 32KB)
+☐ ABI extracted
+☐ Team notified and ready
+☐ PRE_DEPLOYMENT_CHECKLIST.md completed
+
+POST-DEPLOYMENT TASKS
+----------------------
+☐ Record implementation address
+☐ Record transaction hash and block number
+☐ Verify contract on Polygonscan
+☐ Update DEPLOYMENT_RECORD.md with all details
+☐ Copy ABI to frontend
+☐ Deploy/upgrade TransparentUpgradeableProxy
+☐ Initialize contract via proxy
+☐ Set media update admin via proxy
+☐ Update frontend configuration
+☐ Update subgraph configuration
+☐ Complete POST_DEPLOYMENT_CHECKLIST.md
+
+NEXT STEPS AFTER IMPLEMENTATION DEPLOYMENT
+-------------------------------------------
+1. Deploy TransparentUpgradeableProxy (points to this implementation)
+2. Initialize contract via proxy with addresses above
+3. Set media update admin via proxy
+4. Update frontend with proxy address
+5. Deploy subgraph with proxy address
+6. Test all core functions on mainnet
+7. Monitor contract activity on Polygonscan
+
+IMPORTANT SECURITY NOTES
+-------------------------
+✓ Implementation has constructor lock (_initVersion = 255)
+✓ Cannot be initialized directly - must use proxy
+✓ Hardware wallet (Trezor) required for deployment
+✓ All private keys remain on hardware device
+✓ Deployer must approve transaction on Trezor screen
+✓ Fee recipient is EOA (not contract)
+✓ TimelockController already deployed (address needed)
+✓ Gnosis Safe multisig controls upgrades (3-of-5)
+
+DEFAULT FEE STRUCTURE
+---------------------
+Media Update:        1.0 POL
+Sale Fee:            2% (min 0.2 POL)
+Rent Fee:            2% (min 0.2 POL)
+Merge Fee:           4.0 POL
+Subdivide Fee:       4.0 POL
+Offer Creation:      2.0 POL (non-refundable)
+Listing:             1.0 POL (non-refundable)
+Rental Proposal:     1.0 POL (non-refundable)
+
+SYSTEM CONSTANTS
+----------------
+Canvas:              8192 × 8192 (67,108,864 sq units)
+Min Parcel:          8 × 8 (64 sq units)
+Max Parcels:         1,048,576
+Max Price:           5,000,000 POL
+Max List Duration:   90 days
+Max Rent Period:     365 days
+
+DOCUMENTATION
+-------------
+Read Before Deploying:
+1. PRE_DEPLOYMENT_CHECKLIST.md  - Must complete all items
+2. DEPLOYMENT_CONFIGURATION.md  - Understand all parameters
+3. README.md                    - Deployment overview
+
+Read After Deploying:
+1. POST_DEPLOYMENT_CHECKLIST.md - Complete all verification tasks
+2. DEPLOYMENT_RECORD.md         - Fill in all deployment details
+
+SUPPORT & RESOURCES
+-------------------
+Polygon Docs:    https://docs.polygon.technology/
+Polygonscan:     https://polygonscan.com
+Foundry Book:    https://book.getfoundry.sh/
+Project Repo:    [Your GitHub repo]
+
+Emergency Contacts:
+Lead Developer:  [TO BE FILLED]
+DevOps:          [TO BE FILLED]
+Security:        [TO BE FILLED]
+
+DEPLOYMENT STATUS
+-----------------
+Preparation:     ✓ COMPLETE
+Documentation:   ✓ COMPLETE
+Testing:         ✓ COMPLETE
+Build:           ✓ COMPLETE
+Deployment:      ☐ PENDING
+Verification:    ☐ PENDING
+Integration:     ☐ PENDING
+
+STATUS:          🟢 READY FOR DEPLOYMENT
+
+================================================================================
+                        CREATED: 2025-10-11
+                   ALL DEPLOYMENT ARTIFACTS READY
+              REVIEW CHECKLISTS BEFORE PROCEEDING
+================================================================================

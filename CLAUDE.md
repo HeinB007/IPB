@@ -256,3 +256,5 @@ For new Claude instances, start with these essential commands:
 # Test explorer compatibility (important for current branch)
 /Users/heinbezuidenhout/.foundry/bin/forge test --match-contract ExplorerCompatibilityTest -vv
 ```
+
+UNDER NO CIRCUMSTANCES ARE YOU ALLOWED TO ALTER A SMART CONTRACT !!!!YOU MAY ONLY ALTER TESTFILES OR NON SMART CONTRACT FILES

@@ -127,6 +127,8 @@ contract IPBMaxV2 {
     // Non-refundable fee charged when creating an offer; credited to feeRecipient.
     uint256 public offerCreationFeeNative; // Default: 0. Settable by admin.
     uint256 public  minFeeNative; // Default set in initialize.
+    uint256 public listingFeeNative; // Default: 1 POL. Settable by admin.
+    uint256 public rentalProposalFeeNative; // Default: 1 POL. Settable by admin.
     uint64  public  maxListDuration; // Default set in initialize.
     uint64  public maxRentDays; // Default set in initialize.
     bool    public paused; //  Settable by admin.
@@ -273,7 +275,17 @@ contract IPBMaxV2 {
     event ParcelTextUpdated(uint256 indexed parcelId, address indexed owner, string name, string description);
     // Admin/config/misc
     event CreditsWithdrawn(address indexed to, uint256 amount);
-    event FeesUpdated(uint16 saleFeeBps, uint16 rentFeeBps, uint256 subdivideFeeNative, uint256 mergeFeeNative);
+    event FeesUpdated(
+        uint16 saleFeeBps,
+        uint16 rentFeeBps,
+        uint256 subdivideFeeNative,
+        uint256 mergeFeeNative,
+        uint256 offerCreationFeeNative,
+        uint256 mediaUpdateFeeNative,
+        uint256 minFeeNative,
+        uint256 listingFeeNative,
+        uint256 rentalProposalFeeNative
+    );
     event FeeRecipientUpdated(address indexed oldRecipient, address indexed newRecipient);
     event MinFeeUpdated(uint256 newMinFee);
     event Paused(bool isPaused);
@@ -332,6 +344,8 @@ contract IPBMaxV2 {
         saleFeeBps = 200;              // 2%
         rentFeeBps = 200;              // 2%
         minFeeNative = 0.2e18;         // 0.2 POL
+        listingFeeNative = 1.0e18;     // 1 POL
+        rentalProposalFeeNative = 1.0e18; // 1 POL
         maxListDuration = 90 days;
         maxRentDays = 365;
         paused = false;
@@ -373,12 +387,13 @@ contract IPBMaxV2 {
     }
 
     function initializeV2(uint256 flag, address collector) external reinitializer(2) onlyAdmin {
+        if (collector == address(0)) revert ZeroAddress();
         v2FeatureFlag = flag;
         v2Collector = collector;
     }
 
     // ========= Example future initializer pattern =========
-    // function initializeV2(/* new params */) external reinitializer(2) {
+    // function initializeV2(/* new params */) external reinitializer(2)onlyAdmin {
     //     // set newly added state variables here
     // }
 
@@ -480,12 +495,37 @@ contract IPBMaxV2 {
         emit FeeRecipientUpdated(old, newRecipient);
     }
 
-    function setFees(uint16 _saleFeeBps, uint16 _rentFeeBps, uint256 _subdivideFeeNative, uint256 _mergeFeeNative) external onlyAdmin {
+    function setFees(
+        uint16 _saleFeeBps,
+        uint16 _rentFeeBps,
+        uint256 _subdivideFeeNative,
+        uint256 _mergeFeeNative,
+        uint256 _offerCreationFeeNative,
+        uint256 _mediaUpdateFeeNative,
+        uint256 _minFeeNative,
+        uint256 _listingFeeNative,
+        uint256 _rentalProposalFeeNative
+    ) external onlyAdmin {
         saleFeeBps = _saleFeeBps;
         rentFeeBps = _rentFeeBps;
         subdivideFeeNative = _subdivideFeeNative;
         mergeFeeNative = _mergeFeeNative;
-        emit FeesUpdated(_saleFeeBps, _rentFeeBps, _subdivideFeeNative, _mergeFeeNative);
+        offerCreationFeeNative = _offerCreationFeeNative;
+        mediaUpdateFeeNative = _mediaUpdateFeeNative;
+        minFeeNative = _minFeeNative;
+        listingFeeNative = _listingFeeNative;
+        rentalProposalFeeNative = _rentalProposalFeeNative;
+        emit FeesUpdated(
+            _saleFeeBps,
+            _rentFeeBps,
+            _subdivideFeeNative,
+            _mergeFeeNative,
+            _offerCreationFeeNative,
+            _mediaUpdateFeeNative,
+            _minFeeNative,
+            _listingFeeNative,
+            _rentalProposalFeeNative
+        );
     }
 
     /**
@@ -715,7 +755,6 @@ contract IPBMaxV2 {
 
     // ========= Marketplace =========
     function _list(uint256 tokenId, uint120 price, uint64 duration, uint256 deadline) internal withLock(tokenId, 3) {
-        _ensureNoValue();
         if (block.timestamp > deadline) revert TransactionExpired();
         if (duration == 0 || duration > maxListDuration) revert InvalidParam();
 
@@ -724,6 +763,13 @@ contract IPBMaxV2 {
         if (o != msg.sender) revert NotOwner();
         ParcelData storage p = parcels[tokenId];
         if (p.state != uint8(State.ACTIVE_AVAILABLE)) revert InvalidState();
+
+        uint256 fee = listingFeeNative;
+        _takeNative(fee);
+
+        if (fee > 0) {
+            credits[feeRecipient] += fee;
+        }
         
         uint64 expiry = uint64(block.timestamp) + duration;
         p.state = uint8(State.ACTIVE_LISTED);
@@ -929,7 +975,11 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
             totalRentEscrowed -= uint256(rp.totalAmount);
             _releaseEscrowToCredits(rp.proposer, rp.totalAmount);
         }
-        _takeNative(total);
+        uint256 totalIn = total + rentalProposalFeeNative;
+        _takeNative(totalIn);
+        if (rentalProposalFeeNative > 0) {
+            credits[feeRecipient] += rentalProposalFeeNative;
+        }
         rentProposals[tokenId] = RentProposal({
             proposer: msg.sender, totalAmount: uint128(total),
             dailyRate: dailyRate, daysCount: daysCount, expiry: expiry

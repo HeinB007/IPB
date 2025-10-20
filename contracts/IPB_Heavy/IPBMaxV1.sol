@@ -41,6 +41,7 @@ contract IPB {
     error EOAOnly();
     error RecipientMustBeEOA();
     error AlreadyInitialized();
+    error NotInitialized();
     error InitVersionTooLow();
     // ========= Legacy media-update errors and granular helpers =========
     error MediaUpdateAlreadyPending();
@@ -328,6 +329,9 @@ contract IPB {
         mediaUpdateFeeNative = 1.0e18; // 1 POL
         saleFeeBps = 200;              // 2%
         rentFeeBps = 200;              // 2%
+        mergeFeeNative = 4.0e18;       // 4 POL
+        subdivideFeeNative = 4.0e18;   // 4 POL
+        offerCreationFeeNative = 2.0e18; // 2 POL
         minFeeNative = 0.2e18;         // 0.2 POL
         listingFeeNative = 1.0e18;     // 1 POL
         rentalProposalFeeNative = 1.0e18; // 1 POL
@@ -1192,8 +1196,10 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
     }
 
     function _clearSingleLock(address holder, uint256 tokenId) internal {
+        if (assetLocks[tokenId].holder == holder) {
+            delete assetLocks[tokenId];
+        }
         userActiveOp[holder] = 0;
-        delete assetLocks[tokenId];
     }
 
     function _lockUserAndAsset(address user, uint256 tokenId, uint8 op) internal {
@@ -1423,10 +1429,10 @@ function _makeOffer(uint256 tokenId, uint128 amount, uint64 expiry, uint256 dead
 
     // Accept forced sends of POL
     receive() external payable {
-        if (msg.value > 0) {
-            credits[feeRecipient] += msg.value; // Auto-allocate to feeRecipient
-            emit ForcedFundsReceived(msg.sender, msg.value);
-        }
+        if (feeRecipient == address(0)) revert NotInitialized();
+        if (msg.value == 0) return;
+        credits[feeRecipient] += msg.value; // Auto-allocate to feeRecipient
+        emit ForcedFundsReceived(msg.sender, msg.value);
     }
 
     // ========= View Helpers for Invariant Testing =========

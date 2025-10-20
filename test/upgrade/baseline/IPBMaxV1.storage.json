@@ -1,0 +1,693 @@
+{
+  "storage": [
+    {
+      "astId": 6485,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "_initVersion",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_uint8"
+    },
+    {
+      "astId": 6519,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "admin",
+      "offset": 1,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 6546,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "_locked",
+      "offset": 21,
+      "slot": "0",
+      "type": "t_bool"
+    },
+    {
+      "astId": 6639,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "feeRecipient",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 6641,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "mediaUpdateAdmin",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 6643,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "mediaUpdateFeeNative",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6645,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "saleFeeBps",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_uint16"
+    },
+    {
+      "astId": 6647,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "rentFeeBps",
+      "offset": 2,
+      "slot": "4",
+      "type": "t_uint16"
+    },
+    {
+      "astId": 6649,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "mergeFeeNative",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6651,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "subdivideFeeNative",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6653,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "offerCreationFeeNative",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6655,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "minFeeNative",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6657,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "listingFeeNative",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6659,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "rentalProposalFeeNative",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6661,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "maxListDuration",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 6663,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "maxRentDays",
+      "offset": 8,
+      "slot": "11",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 6665,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "paused",
+      "offset": 16,
+      "slot": "11",
+      "type": "t_bool"
+    },
+    {
+      "astId": 6669,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "_ownerOf",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_uint256,t_address)"
+    },
+    {
+      "astId": 6673,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "_balanceOf",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 6716,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "parcels",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_mapping(t_uint256,t_struct(ParcelData)6711_storage)"
+    },
+    {
+      "astId": 6728,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "offers",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_mapping(t_uint256,t_struct(Offer)6723_storage)"
+    },
+    {
+      "astId": 6744,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "rentProposals",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_mapping(t_uint256,t_struct(RentProposal)6739_storage)"
+    },
+    {
+      "astId": 6764,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "mediaRequests",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_mapping(t_uint256,t_struct(MediaUpdateRequest)6759_storage)"
+    },
+    {
+      "astId": 6768,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "credits",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "astId": 6770,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "totalOffersEscrowed",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6772,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "totalRentEscrowed",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6774,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "nextTokenId",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6776,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "totalBurned",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6778,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "nextProposalId",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 6782,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "currentProposalIdByParcel",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_mapping(t_uint256,t_uint256)"
+    },
+    {
+      "astId": 6794,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "assetLocks",
+      "offset": 0,
+      "slot": "25",
+      "type": "t_mapping(t_uint256,t_struct(AssetLock)6789_storage)"
+    },
+    {
+      "astId": 6798,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "userActiveOp",
+      "offset": 0,
+      "slot": "26",
+      "type": "t_mapping(t_address,t_uint8)"
+    },
+    {
+      "astId": 12395,
+      "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+      "label": "__gap",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_array(t_uint256)50_storage"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_uint256)50_storage": {
+      "encoding": "inplace",
+      "label": "uint256[50]",
+      "numberOfBytes": "1600",
+      "base": "t_uint256"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_address,t_uint8)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint8)",
+      "numberOfBytes": "32",
+      "value": "t_uint8"
+    },
+    "t_mapping(t_uint256,t_address)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => address)",
+      "numberOfBytes": "32",
+      "value": "t_address"
+    },
+    "t_mapping(t_uint256,t_struct(AssetLock)6789_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct IPB.AssetLock)",
+      "numberOfBytes": "32",
+      "value": "t_struct(AssetLock)6789_storage"
+    },
+    "t_mapping(t_uint256,t_struct(MediaUpdateRequest)6759_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct IPB.MediaUpdateRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(MediaUpdateRequest)6759_storage"
+    },
+    "t_mapping(t_uint256,t_struct(Offer)6723_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct IPB.Offer)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Offer)6723_storage"
+    },
+    "t_mapping(t_uint256,t_struct(ParcelData)6711_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct IPB.ParcelData)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ParcelData)6711_storage"
+    },
+    "t_mapping(t_uint256,t_struct(RentProposal)6739_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct IPB.RentProposal)",
+      "numberOfBytes": "32",
+      "value": "t_struct(RentProposal)6739_storage"
+    },
+    "t_mapping(t_uint256,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_string_storage": {
+      "encoding": "bytes",
+      "label": "string",
+      "numberOfBytes": "32"
+    },
+    "t_struct(AssetLock)6789_storage": {
+      "encoding": "inplace",
+      "label": "struct IPB.AssetLock",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 6784,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "holder",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 6786,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "expiry",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6788,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "op",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint8"
+        }
+      ]
+    },
+    "t_struct(MediaUpdateRequest)6759_storage": {
+      "encoding": "inplace",
+      "label": "struct IPB.MediaUpdateRequest",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 6746,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "requester",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 6748,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "expiry",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6750,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "imageURL",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6752,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "siteURL",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6754,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "name",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6756,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "description",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6758,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "contentHash",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_bytes32"
+        }
+      ]
+    },
+    "t_struct(Offer)6723_storage": {
+      "encoding": "inplace",
+      "label": "struct IPB.Offer",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 6718,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "buyer",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 6720,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "amount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 6722,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "expiry",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(ParcelData)6711_storage": {
+      "encoding": "inplace",
+      "label": "struct IPB.ParcelData",
+      "numberOfBytes": "256",
+      "members": [
+        {
+          "astId": 6682,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "x1",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 6684,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "y1",
+          "offset": 4,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 6686,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "x2",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 6688,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "y2",
+          "offset": 12,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 6690,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "rentalExpiry",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6692,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "lastUpdated",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6694,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "tenant",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 6696,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "state",
+          "offset": 20,
+          "slot": "1",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 6698,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "listExpiry",
+          "offset": 21,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6700,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "listPrice",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint120"
+        },
+        {
+          "astId": 6702,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "url",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6704,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "mediaUrl",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6706,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "name",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6708,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "description",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 6710,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "contentHash",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_bytes32"
+        }
+      ]
+    },
+    "t_struct(RentProposal)6739_storage": {
+      "encoding": "inplace",
+      "label": "struct IPB.RentProposal",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 6730,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 6732,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "totalAmount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 6734,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "dailyRate",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 6736,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "daysCount",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 6738,
+          "contract": "contracts/IPB_Heavy/IPBMaxV1.sol:IPB",
+          "label": "expiry",
+          "offset": 8,
+          "slot": "2",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_uint120": {
+      "encoding": "inplace",
+      "label": "uint120",
+      "numberOfBytes": "15"
+    },
+    "t_uint128": {
+      "encoding": "inplace",
+      "label": "uint128",
+      "numberOfBytes": "16"
+    },
+    "t_uint16": {
+      "encoding": "inplace",
+      "label": "uint16",
+      "numberOfBytes": "2"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}

@@ -14,6 +14,8 @@ contract IPBMaxProxyAdmin is Ownable {
     /// @dev Matches the interface version exposed by OpenZeppelin's ProxyAdmin (v5.x series).
     string public constant UPGRADE_INTERFACE_VERSION = "5.0.0";
 
+    event Upgraded(address indexed proxy, address indexed implementation, bytes data);
+
     constructor(address initialOwner) Ownable(initialOwner) {}
 
     /**
@@ -28,6 +30,8 @@ contract IPBMaxProxyAdmin is Ownable {
         address implementation,
         bytes calldata data
     ) external payable onlyOwner {
+        if (implementation.code.length == 0) revert("NoCode");
         proxy.upgradeToAndCall{value: msg.value}(implementation, data);
+        emit Upgraded(address(proxy), implementation, data);
     }
 }

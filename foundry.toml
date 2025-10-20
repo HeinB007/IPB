@@ -10,6 +10,7 @@ optimizer = true
 optimizer_runs = 1
 via_ir = true
 ignore = ["**/Test.sol", "**/console.sol", "**/._*","**/"]
+extra_output = ["storageLayout"]
 
 remappings = [
     "@/ = contracts/",
@@ -53,3 +54,24 @@ optimizer = true
 optimizer_runs = 1
 via_ir = true
 ignore = ["contracts/IPB_Heavy/IPBMax_Imp1.sol"]
+extra_output = ["storageLayout"]
+
+# Local deployment profile for development
+[profile.local]
+src = "contracts"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+solc_version = "0.8.28"
+optimizer = true
+optimizer_runs = 1
+via_ir = true
+code_size_limit = 32768
+extra_output = ["storageLayout"]
+# Verbosity for detailed deployment logs
+verbosity = 3
+# Local RPC URL
+rpc_url = "${RPC_URL}"
+# Enable broadcast for actual deployment
+broadcast = true

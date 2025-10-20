@@ -32,6 +32,7 @@ contract DeployIPBProxy is Script {
         address appOwner;
         address playerOne;
         address feeRecipient;
+        address mediaUpdateAdmin;
         uint256 timelockMinDelay;
         address timelockProposer;
         address timelockExecutor;
@@ -49,6 +50,7 @@ contract DeployIPBProxy is Script {
             appOwner: vm.envOr("APP_OWNER", address(0)),
             playerOne: vm.envOr("PLAYER_ONE", address(0)),
             feeRecipient: vm.envOr("FEE_RECIPIENT", address(0)),
+            mediaUpdateAdmin: vm.envOr("MEDIA_UPDATE_ADMIN", address(0)),
             timelockMinDelay: vm.envOr("TIMELOCK_MIN_DELAY", uint256(48 hours)),
             timelockProposer: vm.envOr("TIMELOCK_PROPOSER", address(0)),
             timelockExecutor: vm.envOr("TIMELOCK_EXECUTOR", address(0)),
@@ -66,6 +68,7 @@ contract DeployIPBProxy is Script {
         console.log("App Admin (initializer):", config.appOwner);
         console.log("Genesis Recipient (playerOne):", config.playerOne);
         console.log("Fee Recipient:", config.feeRecipient);
+        console.log("Media Update Admin:", config.mediaUpdateAdmin);
         console.log("Timelock minDelay:", config.timelockMinDelay);
         console.log("Timelock proposer:", config.timelockProposer);
         console.log("Timelock executor:", config.timelockExecutor);
@@ -123,6 +126,10 @@ contract DeployIPBProxy is Script {
         proxy = address(proxied);
         proxyAdmin = _readAdmin(proxy);
 
+        // Set media update admin
+        IPB ipbProxy = IPB(payable(proxy));
+        ipbProxy.setMediaUpdateAdmin(config.mediaUpdateAdmin);
+
         return (proxy, proxyAdmin, implementation, timelock);
     }
 
@@ -130,6 +137,7 @@ contract DeployIPBProxy is Script {
         if (config.appOwner == address(0)) revert("APP_OWNER not set");
         if (config.playerOne == address(0)) revert("PLAYER_ONE not set");
         if (config.feeRecipient == address(0)) revert("FEE_RECIPIENT not set");
+        if (config.mediaUpdateAdmin == address(0)) revert("MEDIA_UPDATE_ADMIN not set");
         if (config.appOwner == config.timelockProposer || config.appOwner == config.timelockExecutor) {
             revert("Business admin must differ from timelock governance");
         }
@@ -161,6 +169,11 @@ contract DeployIPBProxy is Script {
         console.log("Implementation slot check:", address(uint160(uint256(implSlot))));
 
         console.log("ProxyAdmin owner (timelock):", IPBMaxProxyAdmin(proxyAdmin).owner());
+
+        // Log media update admin
+        IPB ipbProxy = IPB(payable(proxy));
+        console.log("Media Update Admin set to:", ipbProxy.mediaUpdateAdmin());
+
         TimelockController tl = TimelockController(payable(timelock));
         console.log("Timelock minDelay:", tl.getMinDelay());
         console.log(

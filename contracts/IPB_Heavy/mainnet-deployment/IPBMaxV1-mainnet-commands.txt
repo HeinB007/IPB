@@ -1,0 +1,19 @@
+cast wallet address --trezor --hd-path "m/44'/60'/0'/0/0"
+
+cd /home/neo/Documents/IPB/ipb/IPBMono/IPB
+export POLYGON_MAINNET_RPC_URL="https://rpc.ankr.com/polygon/22f91ef1a8486e307c1a8eba46a1243765e6ee06fbf8f332b2c9e449c095c849"
+export POLYGONSCAN_API_KEY="SYFZ84Y8FKPS7HAGUMEBE33EWJBZ79W2XZ"
+
+forge script script/DeployIPBMaxV1Mainnet.s.sol \
+  --rpc-url $POLYGON_MAINNET_RPC_URL \
+  --chain 137 \
+  --trezor \
+  --mnemonic-derivation-paths "m/44'/60'/0'/0/0" \
+  --sender 0x3dD07fbDfF955b2706F41866577fA5e3F9974871 \
+  --broadcast \
+  --verify \
+  -vvvv
+
+# After deployment (if auto verify fails)
+cd /home/neo/Documents/IPB/ipb/IPBMono/IPB/contracts/IPB_Heavy/mainnet-deployment
+./verify-polygonscan.sh <IMPLEMENTATION_ADDRESS>
